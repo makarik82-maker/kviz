@@ -857,6 +857,8 @@ if (/timeout/i.test(code)) return 'Сервер не отвечает (тайм�
 if (/network|unavailable|disconnect|closed/i.test(code)) return 'Нет связи с сервером. Проверьте интернет и адрес сервера.';
 if (/rate/i.test(code)) return 'Слишком много запросов — подождите немного.';
 if (/busy/i.test(code)) return 'Сервер занят: слишком много комнат. Попробуйте позже.';
+if (/quota/i.test(code)) return 'Лимит гостевых медиа исчерпан (15 файлов / 30 МБ).';
+if (/mode/i.test(code)) return 'Сайт закрыт для гостевых игр — нужен вход администратора.';
 return 'Ошибка сервера: ' + code;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1495,7 +1497,15 @@ const PACKS = [
 ];
 let customPacks = [];
 let serverPacks = [], packsRef = null;
-const isAdminNow = () => !!(window.KvizAuth && KvizAuth.isHost());
+const isAdminNow = () => { const m = window.KvizAuth && KvizAuth.me(); return !!m && m.role !== 'guest'; };
+let KVIZ_OPEN = false;
+function refreshMode(){
+if (window.KvizAuth && KvizAuth.pub) KvizAuth.pub('pubinfo').then(r => {
+const was = KVIZ_OPEN;
+KVIZ_OPEN = r.accessMode === 'open';
+if (was !== KVIZ_OPEN && role === 'none') render(true);
+}).catch(() => {});
+}
 const allPacks = () => PACKS.concat(serverPacks).concat(customPacks.filter(p => !serverPacks.some(s => s.id === p.id)));
 const findPack = id => allPacks().find(p => p.id === id);
 const packTotal = p => p.questions.length + (p.final ? 1 : 0);
@@ -2164,9 +2174,24 @@ return null;
 }
 /* ==================== ДОСТУП ВЕДУЩЕГО ==================== */
 function gotoHostSetup(){
-if (hostUnlocked) uiScreen = 'setup';
-else { uiScreen = 'hostLogin'; toast('Раздел ведущего защищён паролем', 'info'); }
 Music.stop();
+if (hostUnlocked) { uiScreen = 'setup'; render(true); return; }
+if (KVIZ_OPEN && !(window.KvizAuth && KvizAuth.me())) {
+KvizAuth.guestLogin().then(() => {
+hostUnlocked = true;
+store.sset(K_HOK, '1');
+uiScreen = 'setup';
+render(true);
+toast('Открытый режим: комната доступна без пароля', 'ok');
+}).catch(() => {
+uiScreen = 'hostLogin';
+render(true);
+toast('Сайт закрыт для гостевых игр — нужен вход администратора', 'info');
+});
+return;
+}
+uiScreen = 'hostLogin';
+toast('Раздел ведущего защищён паролем', 'info');
 render(true);
 }
 async function checkHostPass(){
@@ -2929,6 +2954,7 @@ body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button
 body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div><pre class="diag-rules" style="max-height:52vh;overflow:auto">' + (adminUI.lines.length ? adminUI.lines.map(esc).join('\n') : 'Журнал пуст') + '</pre>';
 }
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Панель администратора 🛡</h2><p class="screen-sub in" style="--i:0">Вы вошли как ' + esc(me.name || '') + ' (' + esc(me.login || '') + ')</p>'
++ '<div class="net-row in" style="--i:0"><span class="chip ' + (KVIZ_OPEN ? 'chip--ok' : 'chip--warn') + '">Режим сайта: ' + (KVIZ_OPEN ? '🌍 открыт' : '🔒 закрыт') + '</span><button class="btn btn--ghost btn--sm" type="button" data-action="mode-toggle">' + (KVIZ_OPEN ? 'Закрыть для гостей' : 'Открыть для гостей') + '</button></div>'
 + '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
 + body + '</div>';
 }
@@ -2950,8 +2976,7 @@ const facts = allPacks().reduce((s,p) => s + packFactCount(p), 0);
 const note = netMode === 'firebase'
 ? 'Игроки заходят по PIN или сканируют QR-код с экрана ведущего — пароль им не нужен.'
 : 'Без связи с сервером игра работает между вкладками одного браузера.';
-const hostBadge = hostUnlocked ? '<span class="badge badge--ok">доступ открыт</span>' : '<span class="badge badge--warn">по паролю</span>';
-return '<div class="screen screen--narrow" style="max-width:760px">'
+const hostBadge = hostUnlocked ? '<span class="badge badge--ok">доступ открыт</span>' : (KVIZ_OPEN ? '<span class="badge badge--ok">открытый режим</span>' : '<span class="badge badge--warn">по паролю</span>');return '<div class="screen screen--narrow" style="max-width:760px">'
 + '<div class="hero in" style="--i:0"><h1 class="hero-title">КВИЗОСКОП</h1>'
 + '<p class="hero-tag">Новогодняя викторина: вход по QR-коду, готовые тематические наборы, картинки и музыкальные раунды MP3.</p>'
 + '<div class="net-row" style="margin-top:1rem"><span class="chip chip--fest">🎄 Новогодний выпуск ❄</span></div>'
@@ -2961,7 +2986,7 @@ return '<div class="screen screen--narrow" style="max-width:760px">'
 + '<button class="role-card role-card--player in" style="--i:2" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">🎮</div><div class="rc-title">Я игрок</div><div class="rc-text">Отсканировать QR или ввести PIN с телефона, планшета, компьютера</div></button></div>'
 + '<button class="role-card role-card--lib in" style="--i:3" data-action="go-packs" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📚</div><div><div class="rc-title">Наборы вопросов</div><div class="rc-text">' + total + ' наборов · ' + qs + ' вопросов · 💡 ' + facts + ' фактов-пояснений после ответа</div></div></button>'
 + '<div class="steps in" style="--i:4"><div class="step"><span class="st-num">1</span>Ведущий создаёт комнату</div><div class="step"><span class="st-num">2</span>Игроки сканируют QR-код</div><div class="step"><span class="st-num">3</span>Отвечайте и читайте факты!</div></div>'
-+ '<div class="net-row in" style="--i:5">' + netStatusHTML() + '</div>'
++ '<div class="net-row in" style="--i:5">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
 + '<p class="foot-note in" style="--i:6">' + note + '</p></div>';
 }
 function tplHostLogin(){
@@ -3638,6 +3663,8 @@ else if (a === 'request-open') openModal({ title:'Запросить досту�
 else if (a === 'request-check') openModal({ title:'Проверить заявку', html:'<input class="input" id="rqTicket" placeholder="Номер заявки REQ-XXXX-XXXX" autocapitalize="characters">', ok:'Проверить', cb:async () => { try { const r = await KvizAuth.pub('request-status', { ticket: byId('rqTicket').value }); const txt = r.status === 'pending' ? 'Заявка на рассмотрении. Ожидайте решения владельца.' : r.status === 'rejected' ? 'Заявка отклонена.' : 'Заявка одобрена! Ваш пригласительный код:'; const hasCode = r.status === 'approved' && r.inviteCode && !r.inviteUsed; openModal({ title:'Статус заявки', html:'<p>' + txt + '</p>' + (r.status === 'approved' && r.inviteCode ? '<pre class="diag-rules">' + esc(r.inviteCode) + '</pre><p class="hint">' + (r.inviteUsed ? 'Приглашение уже использовано.' : 'Введите этот код в форме «Активировать приглашение» на экране входа.') + '</p>' : ''), ok: hasCode ? 'Копировать код' : 'Закрыть', cb: hasCode ? () => copyText(r.inviteCode, 'Код скопирован') : null }); } catch(e){ toast('Заявка не найдена: проверьте номер', 'err'); } } });
 else if (a === 'request-approve') KvizAuth.call('request-decide', { id, decision: 'approve' }).then(r => { openModal({ title:'Заявка одобрена', html:'<p>Передайте заявителю пригласительный код (он также увидит его при проверке номера заявки):</p><pre class="diag-rules">' + esc(r.inviteCode) + '</pre>', ok:'Копировать', cb:() => copyText(r.inviteCode, 'Код скопирован') }); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'request-reject') openModal({ title:'Отклонить заявку?', text:'Заявитель увидит статус «отклонена» при проверке номера заявки.', ok:'Отклонить', danger:true, cb:async () => { try { await KvizAuth.call('request-decide', { id, decision: 'reject' }); toast('Заявка отклонена', 'info'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'go-host-admin') { Music.stop(); uiScreen = 'hostLogin'; render(true); }
+else if (a === 'mode-toggle') openModal({ title: KVIZ_OPEN ? 'Закрыть сайт для гостей?' : 'Открыть сайт для гостей?', text: KVIZ_OPEN ? 'Идущие гостевые игры доиграют, но новые комнаты без пароля станут недоступны.' : 'Любой посетитель сможет создавать комнаты и вести игры без пароля. Серверные наборы останутся для гостей только для чтения, медиа — с квотой 15 файлов / 30 МБ, гостевых комнат — до 20 одновременно.', ok: KVIZ_OPEN ? 'Закрыть' : 'Открыть', danger: KVIZ_OPEN, cb:async () => { try { await KvizAuth.call('set-access-mode', { mode: KVIZ_OPEN ? 'closed' : 'open' }); refreshMode(); render(true); toast('Режим сайта обновлён', 'ok'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
@@ -3729,6 +3756,7 @@ NY.init();
 Media.init();
 initFirebase();
 subscribeServerPacks();
+refreshMode();
 BgMusic.init();
 loadCustomPacks();
 initFestive();
