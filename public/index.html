@@ -2727,7 +2727,7 @@ return '<div class="card pcard in" style="--i:' + Math.min(i,10) + '">'
 + '<div class="pcard-actions"><button class="btn btn--primary btn--sm" type="button" data-action="play-pack" data-id="' + esc(p.id) + '">▶ Играть</button>'
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="edit-pack" data-id="' + esc(p.id) + '">✎ ' + (p.custom ? 'Редактировать' : 'Своя копия') + '</button>'
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="dup-pack" data-id="' + esc(p.id) + '">⧉</button>'
-+ '<button class="btn btn--ghost btn--sm" type="button" data-action="export-pack" data-id="' + esc(p.id) + '">⭳ JSON</button>' + del + '</div></div>';
++ del + '</div></div>';
 }
 function mediaSlot(slot, title, ref){
 const isAudio = slot === 'audio', key = refKey(ref);
@@ -2913,7 +2913,7 @@ return '<div class="screen screen--wide"><div class="ed-top in" style="--i:0">'
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="back-packs">← К наборам</button>'
 + '<div class="ed-title"><input class="emoji-input" data-f="packEmoji" maxlength="2" value="' + esc(p.emoji) + '" aria-label="Эмодзи набора"><input class="input input--title" data-f="packName" maxlength="48" value="' + esc(p.name) + '" placeholder="Название набора" aria-label="Название набора"></div>'
 + '<span class="save-ind" id="saveInd">Сохранено ✓</span><div class="ed-actions">'
-+ '<button class="btn btn--ghost btn--sm" type="button" data-action="undo">↶ Отменить</button><button class="btn btn--ghost btn--sm" type="button" data-action="export-pack" data-id="' + esc(p.id) + '">⭳ JSON</button>'
++ '<button class="btn btn--ghost btn--sm" type="button" data-action="undo">↶ Отменить</button>'
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="save-pack">💾 Сохранить</button><button class="btn btn--primary btn--sm" type="button" data-action="play-pack" data-id="' + esc(p.id) + '">▶ Играть</button></div></div>'
 + '<div class="editor-grid"><aside class="qlist-wrap card in" style="--i:1"><div class="qlist-tools">'
 + '<input class="input" id="qSearch" placeholder="🔍 Поиск по вопросу и факту…" value="' + esc(editor.search) + '"><select class="select" id="qFilter">' + filterOpts + '</select>'
@@ -3440,7 +3440,6 @@ else if (a === 'new-pack') newPack();
 else if (a === 'edit-pack') openEditor(id, 0);
 else if (a === 'dup-pack') dupPack(id);
 else if (a === 'del-pack') delPack(id);
-else if (a === 'export-pack') { const p = (uiScreen === 'editor' && editor.pack && editor.pack.id === id) ? editor.pack : findPack(id); if (p) exportPack(p); }
 else if (a === 'play-pack') {
 const pid = id || setup.packId;
 if (uiScreen === 'editor') saveEditor(true);
