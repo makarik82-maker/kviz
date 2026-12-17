@@ -90,7 +90,10 @@ function connect(){
     if (ws !== sock) return;
     retry = 1000;
     if (token && tokenExp > Date.now()){
-      try { await request('auth', { token }); }
+      try {
+        const r = await request('auth', { token });
+        if (r && r.admin) { try { sessionStorage.setItem('kviz:srvAdmin', JSON.stringify(r.admin)); } catch(e){} }
+      }
       catch(e){ token = ''; tokenExp = 0; saveToken(); }
     }
     open = true;
@@ -176,24 +179,30 @@ window.firebase = {
 };
 window.KvizAuth = {
   isHost(){ return demoHost || (!!token && tokenExp > Date.now()); },
-  async login(password){
-    const p = String(password || '');
-    if (!p.trim()) throw srvErr('EMPTY');
+  me(){
+    if (demoHost) return { login: 'demo', name: 'Демо', role: 'owner' };
+    if (!(token && tokenExp > Date.now())) return null;
+    try { return JSON.parse(sessionStorage.getItem('kviz:srvAdmin') || 'null'); } catch(e){ return null; }
+  },
+  async login(login, password){
+    const p = String(password || ''), lg = String(login || '').trim().toLowerCase();
+    if (!lg || !p.trim()) throw srvErr('EMPTY');
     if (!wsUrl){
       demoHost = true;
       try { sessionStorage.setItem('kviz:demoHost', '1'); } catch(e){}
-      console.warn('Демо-режим без сервера: пароль не проверяется. Для продажи подключите свой сервер.');
+      console.warn('Демо-режим без сервера: пароль не проверяется.');
       return { demo: true };
     }
     await waitOpen(6000);
-    const m = await request('login', { password: p });
+    const m = await request('login', { login: lg, password: p });
     token = m.token; tokenExp = m.expiresAt; saveToken();
+    try { sessionStorage.setItem('kviz:srvAdmin', JSON.stringify(m.admin || null)); } catch(e){}
     await request('auth', { token });
-    return { demo: false };
+    return { demo: false, admin: m.admin };
   },
   logout(){
     token = ''; tokenExp = 0; demoHost = false; saveToken();
-    try { sessionStorage.removeItem('kviz:demoHost'); } catch(e){}
+    try { sessionStorage.removeItem('kviz:demoHost'); sessionStorage.removeItem('kviz:srvAdmin'); } catch(e){}
   }
 };
 })();
