@@ -1725,6 +1725,8 @@ let joinedOnce=false, endedFlag=false, endInfo={}, connLost=false, wasBad=false,
 let localAnswer=null, lastQKey='', poppedQk='', lastTickSec=null, cdLast=null;
 let earlyRevealAt=0, botTimers=[], joinT=null, modalCb=null, modalCancelCb=null, saveT=null, pendingMedia=null, dragQi=null;
 let lastHB=0, lastPrune=0, lastDyn=0, lastPopSnd=0;
+let navStack = [], lastNavKey = null, lastNavRoleNone = false, navSuppress = false;
+const navKey = () => role === 'none' ? uiScreen : 'game';
 let currentKey='', lastChipsSig='', lastDotsSig='', lastPChipsSig='', lastHeaderSig='';
 const seen = new Set(), done = new Set();
 function sanitizeRoom(r){
@@ -3275,7 +3277,32 @@ hydrateMedia(byId('app'));
 }
 updateDynamic();
 updateHeader();
+syncNav();
 }
+function syncNav(){
+const nk = navKey();
+if (nk !== lastNavKey) {
+const wasMenu = lastNavRoleNone, isMenu = role === 'none';
+if (wasMenu && isMenu && !navSuppress) { try { history.pushState({kvizNav:1}, ''); } catch(e){} navStack.push(nk); }
+if (!wasMenu && isMenu && navStack.length) { navStack[navStack.length - 1] = nk; try { history.replaceState({kvizNav:1}, ''); } catch(e){} }
+lastNavKey = nk;
+lastNavRoleNone = isMenu;
+}
+}
+function applyNavScreen(key){
+if (key === 'editor' && !editor.pack) key = 'packs';
+if (uiScreen === 'editor' && editor.dirty) saveEditor(true);
+navSuppress = true;
+uiScreen = key;
+Music.stop();
+render(true);
+navSuppress = false;
+}
+window.addEventListener('popstate', () => {
+if (!byId('modal').hidden) { closeModal(false); try { history.pushState({kvizNav:1}, ''); } catch(e){} return; }
+if (role !== 'none') { try { history.pushState({kvizNav:1}, ''); } catch(e){} exitModal(); return; }
+if (navStack.length > 1) { navStack.pop(); applyNavScreen(navStack[navStack.length - 1]); }
+});
 function updateDynamic(){
 const now = serverNow();
 if (role === 'host' && room) {
@@ -3767,6 +3794,8 @@ await resumeSession();
 const up = new URLSearchParams(location.search).get('pin');
 if (up && role === 'none') uiScreen = 'join';
 if (!findPack(setup.packId)) setup.packId = allPacks()[0].id;
+lastNavKey = navKey(); lastNavRoleNone = role === 'none'; navStack = [lastNavKey];
+try { history.replaceState({kvizNav:1}, ''); } catch(e){}
 render(true);
 setInterval(playerPing, 5000);
 requestAnimationFrame(loop);
