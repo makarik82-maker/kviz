@@ -23,6 +23,7 @@ const BGM_FILE = path.join(DATA_DIR, 'bgm.json');
 const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
 const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
 const REQUESTS_FILE = path.join(DATA_DIR, 'requests.json');
+const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
 const ROOM_GRACE = 120 * 1000;
@@ -134,6 +135,13 @@ function cliAdmins(){
     console.log('Администратор удалён: ' + a.login);
     process.exit(0);
   }
+  if (cmd === '--access'){
+    const mode = arg(1) === 'open' ? 'open' : 'closed';
+    siteConfig = { accessMode: mode, changedBy: 'cli', changedAt: Date.now() };
+    saveConfig(); audit('mode_' + mode, 'cli', '-');
+    console.log('Режим сайта: ' + mode);
+    process.exit(0);
+  }
 }
 
 /* ---------- Токены и лимиты входа ---------- */
@@ -192,6 +200,38 @@ function requestAllowed(ip){
   a.n++;
   return true;
 }
+/* ---------- Режим сайта и гостевой доступ ---------- */
+let siteConfig = { accessMode: 'closed', changedBy: 'init', changedAt: Date.now() };
+let configMtime = 0;
+function loadConfig(){
+  try {
+    const c = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    if (c && (c.accessMode === 'open' || c.accessMode === 'closed')) siteConfig = c;
+    configMtime = fs.statSync(CONFIG_FILE).mtimeMs;
+  } catch(e){}
+}
+function reloadConfigIfChanged(){
+  fs.stat(CONFIG_FILE, (err, st) => { if (!err && st.mtimeMs !== configMtime) loadConfig(); });
+}
+function saveConfig(){ fs.writeFileSync(CONFIG_FILE, JSON.stringify(siteConfig, null, 2)); configMtime = fs.statSync(CONFIG_FILE).mtimeMs; }
+const GUEST_TTL = 6 * 3600 * 1000;
+const GUEST_ROOMS_MAX = 20;
+const GUEST_ROOMS_PER = 5;
+const GUEST_MEDIA_FILES = 15;
+const GUEST_MEDIA_BYTES = 30 * 1024 * 1024;
+const guestRooms = new Map();   // pin → guestId
+const mediaOwner = new Map();   // media id → 'g'
+const guestAttempts = new Map();
+function guestAllowed(ip){
+  const now = Date.now();
+  const a = guestAttempts.get(ip);
+  if (!a || now > a.until){ guestAttempts.set(ip, { n: 1, until: now + 10 * 60 * 1000 }); return true; }
+  if (a.n >= 10) return false;
+  a.n++;
+  return true;
+}
+function activeGuest(conn){ return conn && conn.role === 'guest' && conn.tokenExp > Date.now() ? conn.guestId : null; }
+function isHostConn(conn){ return !!activeAdmin(conn) || !!activeGuest(conn); }
 /* ---------- Дерево данных ---------- */
 const tree = new Map();
 function parsePath(p){
@@ -301,11 +341,23 @@ try {
 
 /* ---------- Права ---------- */
 function allowed(conn, op, parts, value){
-  const host = !!activeAdmin(conn);
+  const host = isHostConn(conn);
+  const guest = !!activeGuest(conn);
   const section = parts[1];
   const size = value === undefined ? 0 : JSON.stringify(value).length;
   if (parts[0] !== 'kviz') return false;
   if (host){
+    if (guest){
+      if (section === 'packs' || section === 'bgm') return false;
+      if (section === 'media' && op === 'set'){
+        if ((conn.mediaCount || 0) >= GUEST_MEDIA_FILES) return false;
+        if ((conn.mediaBytes || 0) + size > GUEST_MEDIA_BYTES) return false;
+      }
+      if (section === 'rooms' && (op === 'set' || op === 'remove') && parts.length >= 3){
+        const own = guestRooms.get(parts[2]);
+        if (own && own !== conn.guestId) return false;
+      }
+    }
     if (section === 'rooms' && op === 'set' && size > 2 * 1024 * 1024) return false;
     if (section === 'media' && op === 'set' && size > MAX_MSG - 1024) return false;
     if (section === 'packs' && op === 'set' && size > 1024 * 1024) return false;
@@ -341,16 +393,23 @@ async function handleOp(conn, m){
     const exp = Date.now() + TOKEN_TTL;
     tokens.set(token, { exp, adminId: a.id });
     conn.tokenExp = exp; conn.adminId = a.id;
+    conn.role = 'admin';
     a.lastLoginAt = Date.now();
     saveAdminsSync();
     return { token, expiresAt: exp, mustChange: !!a.mustChange, admin: { login: a.login, name: a.name, role: a.role } };
   }
   if (op === 'auth'){
     const rec = tokens.get(String(m.token || ''));
+    if (!rec || rec.exp < Date.now()) throw srvErr('BAD_TOKEN');
+    if (rec.guestId){
+      if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
+      conn.tokenExp = rec.exp; conn.role = 'guest'; conn.guestId = rec.guestId;
+      return { expiresAt: rec.exp, admin: { login: 'guest', name: 'Гостевой ведущий', role: 'guest' } };
+    }
     reloadAdminsIfChanged();
-    const a = rec ? adminById(rec.adminId) : null;
-    if (!rec || rec.exp < Date.now() || !a || a.status !== 'active') throw srvErr('BAD_TOKEN');
-    conn.tokenExp = rec.exp; conn.adminId = a.id;
+    const a = adminById(rec.adminId);
+    if (!a || a.status !== 'active') throw srvErr('BAD_TOKEN');
+    conn.tokenExp = rec.exp; conn.adminId = a.id; conn.role = 'admin';
     return { expiresAt: rec.exp, admin: { login: a.login, name: a.name, role: a.role } };
   }
      if (op === 'admin-list'){
@@ -484,13 +543,37 @@ async function handleOp(conn, m){
     saveRequests();
     return { inviteCode: rec.inviteCode };
   }
+    if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
+  if (op === 'login-guest'){
+    if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
+    if (!guestAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
+    const gid = 'g' + nid();
+    const token = crypto.randomBytes(24).toString('hex');
+    const exp = Date.now() + GUEST_TTL;
+    tokens.set(token, { exp, guestId: gid });
+    conn.tokenExp = exp; conn.role = 'guest'; conn.guestId = gid; conn.mediaCount = 0; conn.mediaBytes = 0;
+    audit('guest_login', conn.ip, gid);
+    return { token, expiresAt: exp, admin: { login: 'guest', name: 'Гостевой ведущий', role: 'guest' } };
+  }
+  if (op === 'set-access-mode'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const mode = m.mode === 'open' ? 'open' : 'closed';
+    siteConfig = { accessMode: mode, changedBy: o.login, changedAt: Date.now() };
+    saveConfig(); audit('mode_' + mode, conn.ip, o.login);
+    return { accessMode: mode };
+  }
   const parts = parsePath(m.path);
   const pStr = parts.join('/');
   const host = !!activeAdmin(conn);
 
   if (op === 'sub'){
-    const event = m.event === 'child_added' ? 'child_added' : 'value';
-    if (event === 'child_added' && !host) throw srvErr('PERMISSION_DENIED');
+      const event = m.event === 'child_added' ? 'child_added' : 'value';
+    if (event === 'child_added'){
+      const g = activeGuest(conn);
+      if (g){
+        if (!(parts[1] === 'rooms' && parts.length >= 3 && guestRooms.get(parts[2]) === g)) throw srvErr('PERMISSION_DENIED');
+      } else if (!activeAdmin(conn)) throw srvErr('PERMISSION_DENIED');
+    }
     if (!allowed(conn, 'sub', parts)) throw srvErr('PERMISSION_DENIED');
     if (event === 'value'){
       addSub(valueSubs, pStr, conn); conn.vSubs.add(pStr);
@@ -519,11 +602,29 @@ async function handleOp(conn, m){
     if (!allowed(conn, 'set', parts, m.value)) throw srvErr('PERMISSION_DENIED');
     if (parts[1] === 'rooms' && parts[3] === 'state'){
       const pin = parts[2];
+      const g = activeGuest(conn);
+      if (g){
+        const owner = guestRooms.get(pin);
+        if (owner && owner !== g) throw srvErr('PERMISSION_DENIED');
+        if (!owner){
+          let mine = 0;
+          for (const v of guestRooms.values()) if (v === g) mine++;
+          if (mine >= GUEST_ROOMS_PER || guestRooms.size >= GUEST_ROOMS_MAX) throw srvErr('SERVER_BUSY');
+          guestRooms.set(pin, g);
+        }
+      }
       if (!rooms.has(pin) && rooms.size >= MAX_ROOMS) throw srvErr('SERVER_BUSY');
       rooms.set(pin, Date.now());
     }
     setVal(parts, m.value);
-    if (parts[1] === 'media' && parts.length === 3) persistMedia(parts[2], m.value);
+    if (parts[1] === 'media' && parts.length === 3){
+      if (activeGuest(conn)){
+        conn.mediaCount = (conn.mediaCount || 0) + 1;
+        conn.mediaBytes = (conn.mediaBytes || 0) + JSON.stringify(m.value).length;
+        mediaOwner.set(parts[2], 'g');
+      }
+      persistMedia(parts[2], m.value);
+    }
     if (parts[1] === 'bgm') persistBgm();
     notify(parts);
     return {};
@@ -545,7 +646,7 @@ async function handleOp(conn, m){
   if (op === 'remove'){
     if (!allowed(conn, 'remove', parts)) throw srvErr('PERMISSION_DENIED');
     removeVal(parts);
-    if (parts[1] === 'rooms' && parts.length === 3) rooms.delete(parts[2]);
+    if (parts[1] === 'rooms' && parts.length === 3){ rooms.delete(parts[2]); guestRooms.delete(parts[2]); }
     if (parts[1] === 'media' && parts.length === 3){ mediaTs.delete(parts[2]); fs.unlink(mediaFile(parts[2]), () => {}); }
     if (parts[1] === 'bgm') persistBgm();
     notify(parts);
@@ -633,6 +734,14 @@ setInterval(() => {
       notify(parts);
     }
   }
+  for (const [pin, g] of guestRooms) if (!rooms.has(pin)) guestRooms.delete(pin);
+  const week = 7 * 24 * 3600 * 1000;
+  for (const [id, own] of mediaOwner){
+    if (own !== 'g') continue;
+    const v = getVal(['kviz', 'media', id]);
+    if (!v || !v.ts || now - v.ts > week){ mediaOwner.delete(id); removeVal(['kviz', 'media', id]); fs.unlink(mediaFile(id), () => {}); }
+  }
+  reloadConfigIfChanged();
   for (const [tk, rec] of tokens) if (rec.exp < now) tokens.delete(tk);
   for (const [ip, a] of loginAttempts) if (now > a.until + 60000) loginAttempts.delete(ip);
   let diag = tree.get('kviz');
@@ -653,6 +762,7 @@ setInterval(() => {
 initAdmins();
 loadInvites();
 loadRequests();
+loadConfig();
 cliAdmins();
 httpServer.listen(PORT, () => {
   console.log('Квиз-сервер запущен: http://localhost:' + PORT);
