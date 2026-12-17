@@ -1,8 +1,11 @@
 'use strict';
 /* ============================================================
-   КВИЗ — собственный сервер.
+   КВИЗ — собственный сервер. Этап A: аккаунты администраторов.
    Запуск:            node server.js
-   Сменить пароль:    node server.js --password НовыйПароль
+   Админы (CLI):      node server.js --add-admin ЛОГИН ПАРОЛЬ [--name ИМЯ] [--role owner|admin]
+                      node server.js --reset-pass ЛОГИН НОВЫЙ_ПАРОЛЬ
+                      node server.js --del-admin ЛОГИН
+                      node server.js --list-admins
    ============================================================ */
 const http = require('http');
 const fs = require('fs');
@@ -14,50 +17,141 @@ const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = path.join(__dirname, 'data');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
+const ADMINS_FILE = path.join(DATA_DIR, 'admins.json');
 const PASS_FILE = path.join(DATA_DIR, 'password.json');
 const BGM_FILE = path.join(DATA_DIR, 'bgm.json');
+const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
 const ROOM_GRACE = 120 * 1000;
 const MAX_ROOMS = 50;
 const MAX_QUEUE = 200;
 const MAX_MSG = 16 * 1024 * 1024;
+const LOGIN_RE = /^[a-z0-9_.-]{3,24}$/;
 
 function srvErr(code){ const e = new Error(code); e.code = code; return e; }
+const nid = () => crypto.randomBytes(4).toString('hex');
 
-/* ---------- Пароль ведущего (хранится только хеш) ---------- */
+/* ---------- Журнал событий ---------- */
+function audit(action, ip, login, extra){
+  const line = new Date().toISOString() + ' ' + (ip || '-') + ' ' + (login || '-') + ' ' + action + (extra ? ' ' + extra : '') + '\n';
+  fs.appendFile(AUDIT_FILE, line, () => {});
+}
+
+/* ---------- Администраторы ---------- */
 function hashPass(p, salt){ return crypto.scryptSync(String(p), salt, 64).toString('hex'); }
-function savePass(p){
-  const salt = crypto.randomBytes(16).toString('hex');
-  fs.writeFileSync(PASS_FILE, JSON.stringify({ salt, hash: hashPass(p, salt) }, null, 2));
-}
-function initPassword(){
-  fs.mkdirSync(MEDIA_DIR, { recursive: true });
-  const i = process.argv.indexOf('--password');
-  if (i !== -1){
-    const p = process.argv[i + 1] || '';
-    if (p.length < 6){ console.error('Пароль должен быть не короче 6 символов.'); process.exit(1); }
-    savePass(p);
-    console.log('✔ Пароль ведущего изменён.');
-  }
-  if (!fs.existsSync(PASS_FILE)){
-    const p = process.env.HOST_PASSWORD || crypto.randomBytes(6).toString('base64url');
-    savePass(p);
-    console.log('\n==============================================');
-    console.log('  ПАРОЛЬ ВЕДУЩЕГО: ' + p);
-    console.log('  Запишите его! Сменить: node server.js --password НовыйПароль');
-    console.log('==============================================\n');
-  }
-  return JSON.parse(fs.readFileSync(PASS_FILE, 'utf8'));
-}
-const passRec = initPassword();
-function checkPass(p){
-  const h = Buffer.from(hashPass(p, passRec.salt), 'hex');
-  const g = Buffer.from(passRec.hash, 'hex');
+function checkPass(p, a){
+  const h = Buffer.from(hashPass(p, a.salt), 'hex');
+  const g = Buffer.from(a.hash, 'hex');
   return h.length === g.length && crypto.timingSafeEqual(h, g);
 }
+const normLogin = s => String(s || '').trim().toLowerCase().slice(0, 24);
+let admins = [];
+let adminsMtime = 0;
+function loadAdmins(){
+  try {
+    const a = JSON.parse(fs.readFileSync(ADMINS_FILE, 'utf8'));
+    admins = Array.isArray(a) ? a : [];
+    adminsMtime = fs.statSync(ADMINS_FILE).mtimeMs;
+  } catch(e){ admins = []; }
+}
+function saveAdminsSync(){
+  fs.writeFileSync(ADMINS_FILE, JSON.stringify(admins, null, 2));
+  adminsMtime = fs.statSync(ADMINS_FILE).mtimeMs;
+}
+function reloadAdminsIfChanged(){
+  fs.stat(ADMINS_FILE, (err, st) => {
+    if (err) return;
+    if (st.mtimeMs !== adminsMtime) loadAdmins();
+  });
+}
+const findAdmin = lg => admins.find(a => a.login === lg);
+const adminById = id => admins.find(a => a.id === id);
+function initAdmins(){
+  fs.mkdirSync(MEDIA_DIR, { recursive: true });
+  if (fs.existsSync(ADMINS_FILE)) { loadAdmins(); return; }
+  let salt, hash, src;
+  if (fs.existsSync(PASS_FILE)){
+    const rec = JSON.parse(fs.readFileSync(PASS_FILE, 'utf8'));
+    salt = rec.salt; hash = rec.hash; src = 'migration';
+  } else {
+    const p = process.env.HOST_PASSWORD || crypto.randomBytes(9).toString('base64url');
+    salt = crypto.randomBytes(16).toString('hex');
+    hash = hashPass(p, salt);
+    console.log('\n==============================================');
+    console.log('  СОЗДАН ВЛАДЕЛЕЦ: логин owner');
+    console.log('  ПАРОЛЬ: ' + p);
+    console.log('==============================================\n');
+    src = 'generated';
+  }
+  admins = [{ id: 'owner', login: 'owner', name: 'Владелец', salt, hash, role: 'owner', status: 'active', createdAt: Date.now(), createdBy: src, lastLoginAt: 0 }];
+  saveAdminsSync();
+  if (src === 'migration') fs.renameSync(PASS_FILE, PASS_FILE + '.migrated');
+  console.log('Аккаунт владельца создан: логин owner (пароль — прежний пароль ведущего).');
+}
+function cliAdmins(){
+  const cmd = process.argv[2];
+  if (!cmd || !cmd.startsWith('--')) return;
+  const i = process.argv.indexOf(cmd);
+  const arg = n => process.argv[i + n];
+  const opt = (key, d) => { const k = process.argv.indexOf(key); return k > 0 ? process.argv[k + 1] : d; };
+  if (cmd === '--list-admins'){
+    if (!admins.length) console.log('Нет администраторов.');
+    admins.forEach(a => console.log(a.login + ' | ' + a.role + ' | ' + a.status + ' | ' + a.name));
+    process.exit(0);
+  }
+  if (cmd === '--add-admin'){
+    const login = normLogin(arg(1) || ''), pass = String(arg(2) || '');
+    const role = opt('--role', 'admin') === 'owner' ? 'owner' : 'admin';
+    const name = String(opt('--name', login)).slice(0, 24);
+    if (!LOGIN_RE.test(login)) { console.error('Логин: 3–24 символа a-z, 0-9, . _ -'); process.exit(1); }
+    if (pass.length < 8) { console.error('Пароль минимум 8 символов.'); process.exit(1); }
+    if (findAdmin(login)) { console.error('Логин уже существует.'); process.exit(1); }
+    const salt = crypto.randomBytes(16).toString('hex');
+    admins.push({ id: 'a' + nid(), login, name, salt, hash: hashPass(pass, salt), role, status: 'active', createdAt: Date.now(), createdBy: 'cli', lastLoginAt: 0 });
+    saveAdminsSync(); audit('admin_create', 'cli', login, 'role=' + role);
+    console.log('Администратор создан: ' + login);
+    process.exit(0);
+  }
+  if (cmd === '--reset-pass'){
+    const a = findAdmin(normLogin(arg(1) || '')), pass = String(arg(2) || '');
+    if (!a) { console.error('Администратор не найден.'); process.exit(1); }
+    if (pass.length < 8) { console.error('Пароль минимум 8 символов.'); process.exit(1); }
+    a.salt = crypto.randomBytes(16).toString('hex');
+    a.hash = hashPass(pass, a.salt);
+    saveAdminsSync(); audit('admin_reset', 'cli', a.login);
+    console.log('Пароль обновлён: ' + a.login);
+    process.exit(0);
+  }
+  if (cmd === '--del-admin'){
+    const a = findAdmin(normLogin(arg(1) || ''));
+    if (!a) { console.error('Администратор не найден.'); process.exit(1); }
+    if (a.role === 'owner') { console.error('Аккаунт владельца удалить нельзя.'); process.exit(1); }
+    admins = admins.filter(x => x.id !== a.id);
+    saveAdminsSync(); audit('admin_delete', 'cli', a.login);
+    console.log('Администратор удалён: ' + a.login);
+    process.exit(0);
+  }
+}
 
-/* ---------- Дерево данных в памяти ---------- */
+/* ---------- Токены и лимиты входа ---------- */
+const tokens = new Map();           // токен → {exp, adminId}
+const loginAttempts = new Map();    // ip → {n, until}
+function loginAllowed(ip){
+  const now = Date.now();
+  const a = loginAttempts.get(ip);
+  if (!a || now > a.until){ loginAttempts.set(ip, { n: 1, until: now + 10 * 60 * 1000 }); return true; }
+  if (a.n >= 10) return false;
+  a.n++;
+  return true;
+}
+function activeAdmin(conn){
+  if (!conn || !(conn.tokenExp > Date.now())) return null;
+  const a = adminById(conn.adminId);
+  return a && a.status === 'active' ? a : null;
+}
+
+/* ---------- Дерево данных ---------- */
 const tree = new Map();
 function parsePath(p){
   if (typeof p !== 'string' || !p || p.length > 220) throw srvErr('BAD_PATH');
@@ -112,7 +206,7 @@ function childCount(parts){
   return node instanceof Map ? node.size : 0;
 }
 
-/* ---------- Подписки и уведомления ---------- */
+/* ---------- Подписки ---------- */
 const valueSubs = new Map();
 const childSubs = new Map();
 function addSub(map, p, conn){ let s = map.get(p); if (!s){ s = new Set(); map.set(p, s); } s.add(conn); }
@@ -128,20 +222,8 @@ function notify(changedParts){
   }
 }
 
-/* ---------- Комнаты, токены, лимиты входа ---------- */
+/* ---------- Комнаты, медиа, музыка ---------- */
 const rooms = new Map();
-const tokens = new Map();
-const loginAttempts = new Map();
-function loginAllowed(ip){
-  const now = Date.now();
-  const a = loginAttempts.get(ip);
-  if (!a || now > a.until){ loginAttempts.set(ip, { n: 1, until: now + 10 * 60 * 1000 }); return true; }
-  if (a.n >= 10) return false;
-  a.n++;
-  return true;
-}
-
-/* ---------- Медиа на диске ---------- */
 const mediaTs = new Map();
 function mediaFile(id){ return path.join(MEDIA_DIR, id + '.json'); }
 function persistMedia(id, rec){
@@ -161,8 +243,6 @@ async function loadMedia(id){
     return rec;
   } catch(e){ return null; }
 }
-
-/* ---------- Библиотека фоновой музыки ---------- */
 let bgmSaveT = null;
 function persistBgm(){
   clearTimeout(bgmSaveT);
@@ -178,9 +258,9 @@ try {
       if (/^[A-Za-z0-9_-]{1,64}$/.test(k)) setVal(['kviz', 'bgm', k], v[k]);
 } catch(e){}
 
-/* ---------- Права: гость vs ведущий ---------- */
+/* ---------- Права ---------- */
 function allowed(conn, op, parts, value){
-  const host = conn.tokenExp > Date.now();
+  const host = !!activeAdmin(conn);
   const section = parts[1];
   const size = value === undefined ? 0 : JSON.stringify(value).length;
   if (parts[0] !== 'kviz') return false;
@@ -208,34 +288,42 @@ async function handleOp(conn, m){
   if (op === 'ping') return { serverTime: Date.now() };
   if (op === 'login'){
     if (!loginAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
-    if (!checkPass(String(m.password || ''))) throw srvErr('BAD_PASSWORD');
+    reloadAdminsIfChanged();
+    const login = normLogin(m.login);
+    const a = findAdmin(login);
+    const ok = a && a.status === 'active' && checkPass(String(m.password || ''), a);
+    audit(ok ? 'login_ok' : 'login_fail', conn.ip, login);
+    if (a && a.status !== 'active') throw srvErr('ACCOUNT_DISABLED');
+    if (!ok) throw srvErr('BAD_PASSWORD');
     const token = crypto.randomBytes(24).toString('hex');
     const exp = Date.now() + TOKEN_TTL;
-    tokens.set(token, exp);
-    conn.tokenExp = exp;
-    return { token, expiresAt: exp };
+    tokens.set(token, { exp, adminId: a.id });
+    conn.tokenExp = exp; conn.adminId = a.id;
+    a.lastLoginAt = Date.now();
+    saveAdminsSync();
+    return { token, expiresAt: exp, admin: { login: a.login, name: a.name, role: a.role } };
   }
   if (op === 'auth'){
-    const exp = tokens.get(String(m.token || ''));
-    if (!exp || exp < Date.now()) throw srvErr('BAD_TOKEN');
-    conn.tokenExp = exp;
-    return { expiresAt: exp };
+    const rec = tokens.get(String(m.token || ''));
+    reloadAdminsIfChanged();
+    const a = rec ? adminById(rec.adminId) : null;
+    if (!rec || rec.exp < Date.now() || !a || a.status !== 'active') throw srvErr('BAD_TOKEN');
+    conn.tokenExp = rec.exp; conn.adminId = a.id;
+    return { expiresAt: rec.exp, admin: { login: a.login, name: a.name, role: a.role } };
   }
   const parts = parsePath(m.path);
   const pStr = parts.join('/');
-  const host = conn.tokenExp > Date.now();
+  const host = !!activeAdmin(conn);
 
   if (op === 'sub'){
     const event = m.event === 'child_added' ? 'child_added' : 'value';
     if (event === 'child_added' && !host) throw srvErr('PERMISSION_DENIED');
     if (!allowed(conn, 'sub', parts)) throw srvErr('PERMISSION_DENIED');
     if (event === 'value'){
-      addSub(valueSubs, pStr, conn);
-      conn.vSubs.add(pStr);
+      addSub(valueSubs, pStr, conn); conn.vSubs.add(pStr);
       send(conn, { ev: 'value', path: pStr, value: getVal(parts) });
     } else {
-      addSub(childSubs, pStr, conn);
-      conn.cSubs.add(pStr);
+      addSub(childSubs, pStr, conn); conn.cSubs.add(pStr);
       let node = tree;
       for (const k of parts) node = node instanceof Map ? node.get(k) : undefined;
       if (node instanceof Map)
@@ -275,7 +363,7 @@ async function handleOp(conn, m){
       const first = node.keys().next().value;
       if (first !== undefined) node.delete(first);
     }
-    const key = '-' + Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex');
+    const key = '-' + Date.now().toString(36) + '-' + nid();
     setVal(parts.concat(key), m.value);
     const subs = childSubs.get(pStr);
     if (subs) for (const c of subs) send(c, { ev: 'child_added', path: pStr, key, value: m.value });
@@ -293,7 +381,7 @@ async function handleOp(conn, m){
   throw srvErr('BAD_OP');
 }
 
-/* ---------- Раздача страницы ---------- */
+/* ---------- Статика ---------- */
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -304,7 +392,7 @@ const httpServer = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://local');
   if (u.pathname === '/api/health'){
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size, time: Date.now() }));
+    res.end(JSON.stringify({ ok: true, rooms: rooms.size, admins: admins.length, time: Date.now() }));
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD'){ res.writeHead(405); res.end(); return; }
@@ -332,7 +420,7 @@ wss.on('connection', (ws, req) => {
   const conn = {
     ws,
     ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(),
-    tokenExp: 0, alive: true,
+    tokenExp: 0, adminId: null, alive: true,
     vSubs: new Set(), cSubs: new Set(),
     bucket: 40, last: Date.now()
   };
@@ -361,7 +449,7 @@ wss.on('connection', (ws, req) => {
   ws.on('error', () => {});
 });
 
-/* ---------- Уборка ---------- */
+/* ---------- Уборка и наблюдения ---------- */
 setInterval(() => {
   const now = Date.now();
   for (const [pin, t] of rooms){
@@ -372,12 +460,13 @@ setInterval(() => {
       notify(parts);
     }
   }
-  for (const [tk, exp] of tokens) if (exp < now) tokens.delete(tk);
+  for (const [tk, rec] of tokens) if (rec.exp < now) tokens.delete(tk);
   for (const [ip, a] of loginAttempts) if (now > a.until + 60000) loginAttempts.delete(ip);
   let diag = tree.get('kviz');
   diag = diag instanceof Map ? diag.get('diag') : undefined;
   if (diag instanceof Map)
     for (const [k, v] of diag) if (!v || !v.t || now - v.t > 300000) diag.delete(k);
+  reloadAdminsIfChanged();
   wss.clients.forEach(ws => {
     const c = ws._conn;
     if (!c) return;
@@ -387,7 +476,10 @@ setInterval(() => {
   });
 }, 30000);
 
+/* ---------- Старт ---------- */
+initAdmins();
+cliAdmins();
 httpServer.listen(PORT, () => {
   console.log('Квиз-сервер запущен: http://localhost:' + PORT);
-  console.log('Проверка здоровья:   http://localhost:' + PORT + '/api/health');
+  console.log('Администраторов: ' + admins.length + ' (владелец: owner)');
 });
