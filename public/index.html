@@ -1673,7 +1673,7 @@ const lib = {search:'', sort:'name'};
 const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q', dirty:false, undo:[], focusAns:-1};
 let joinedOnce=false, endedFlag=false, endInfo={}, connLost=false, wasBad=false, joiningBusy=false;
 let localAnswer=null, lastQKey='', poppedQk='', lastTickSec=null, cdLast=null;
-let earlyRevealAt=0, botTimers=[], joinT=null, modalCb=null, saveT=null, pendingMedia=null, dragQi=null;
+let earlyRevealAt=0, botTimers=[], joinT=null, modalCb=null, modalCancelCb=null, saveT=null, pendingMedia=null, dragQi=null;
 let lastHB=0, lastPrune=0, lastDyn=0, lastPopSnd=0;
 let currentKey='', lastChipsSig='', lastDotsSig='', lastPChipsSig='', lastHeaderSig='';
 const seen = new Set(), done = new Set();
@@ -2138,7 +2138,11 @@ if (!login || !v) { err.textContent = !login ? 'Введите логин.' : '�
 const btn = document.querySelector('#hostLoginForm button[type="submit"]');
 if (btn) { btn.disabled = true; btn.textContent = 'Проверяем…'; }
 try {
-await KvizAuth.login(login, v);
+const lr = await KvizAuth.login(login, v);
+if (lr && lr.mustChange) {
+const changed = await forceChangePass();
+if (!changed) { err.textContent = 'Пароль не изменён — доступ не открыт.'; return; }
+}
 hostUnlocked = true;
 store.sset(K_HOK, '1');
 AudioFX.play('unlock');
@@ -2167,6 +2171,22 @@ uiScreen = 'landing';
 Music.stop();
 render(true);
 toast('Раздел ведущего заблокирован', 'info');
+}
+function forceChangePass(){
+return new Promise(res => {
+const ask = () => openModal({
+title:'Смена пароля', html:'<p>Администратор обязан сменить временный пароль перед работой.</p><input class="input" id="np1" type="password" placeholder="Новый пароль (минимум 8 символов)"><input class="input" id="np2" type="password" placeholder="Повторите пароль" style="margin-top:8px">',
+ok:'Сменить', cancel:'Выйти без смены',
+cb:async () => {
+const a = byId('np1').value, b = byId('np2').value;
+if (a.length < 8 || a !== b) { toast('Минимум 8 символов, пароли должны совпадать', 'err'); ask(); return; }
+try { await KvizAuth.call('change-pass', { password: a }); toast('Пароль изменён', 'ok'); res(true); }
+catch(e){ toast('Не удалось сменить пароль', 'err'); ask(); }
+},
+cancelCb: () => { KvizAuth.logout(); res(false); }
+});
+ask();
+});
 }
 /* ==================== ВЕДУЩИЙ ==================== */
 async function freshPin(){
@@ -2828,6 +2848,42 @@ if (!f) return '';
 return '<div class="fact-card in" style="--i:' + i + '"><span class="fact-ico" aria-hidden="true">💡</span><span><b class="fact-lbl">Факт</b>' + esc(f) + '</span></div>';
 }
 /* ==================== ШАБЛОНЫ ==================== */
+/* ==================== ПАНЕЛЬ ВЛАДЕЛЬЦА ==================== */
+const adminUI = { tab:'admins', admins:[], invites:[], lines:[] };
+function fmtDate(ts){ return ts ? new Date(ts).toLocaleString('ru-RU', {day:'2-digit', month:'2-digit', year:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—'; }
+function tplAdminPanel(){
+const me = (window.KvizAuth && KvizAuth.me()) || {};
+let body = '';
+if (adminUI.tab === 'admins'){
+body = '<div class="toolbar"><button class="btn btn--primary btn--sm" type="button" data-action="admin-create-open">＋ Создать администратора</button><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div>'
++ '<div class="pack-grid">' + (adminUI.admins.length ? adminUI.admins.map(a =>
+'<div class="card pcard"><div class="pcard-head"><div class="pcard-emoji">' + (a.role === 'owner' ? '👑' : '🎤') + '</div><div style="min-width:0"><div class="pcard-title">' + esc(a.name) + '</div><div class="pcard-meta"><span>' + esc(a.login) + '</span><span class="badge ' + (a.role === 'owner' ? 'badge--mag' : 'badge--vio') + '">' + a.role + '</span><span class="badge ' + (a.status === 'active' ? 'badge--ok' : 'badge--warn') + '">' + (a.status === 'active' ? 'активен' : 'заблокирован') + '</span></div></div></div>'
++ '<div class="pcard-meta"><span>Вход: ' + fmtDate(a.lastLoginAt) + '</span><span>Создан: ' + fmtDate(a.createdAt) + ' (' + esc(a.createdBy) + ')</span></div>'
++ (a.role === 'owner' ? '<p class="hint">Аккаунт владельца нельзя заблокировать или удалить.</p>'
+: '<div class="pcard-actions"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-status" data-id="' + esc(a.login) + '">' + (a.status === 'active' ? '🚫 Заблокировать' : '✅ Разблокировать') + '</button><button class="btn btn--ghost btn--sm" type="button" data-action="admin-reset" data-id="' + esc(a.login) + '">🔑 Сброс пароля</button><button class="btn btn--danger btn--sm" type="button" data-action="admin-del" data-id="' + esc(a.login) + '">🗑 Удалить</button></div>')
++ '</div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">🛡</div>Список пуст</div>') + '</div>';
+} else if (adminUI.tab === 'invites'){
+body = '<div class="toolbar"><button class="btn btn--primary btn--sm" type="button" data-action="invite-create">🎟 Создать приглашение</button><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div>'
++ '<div class="pack-grid">' + (adminUI.invites.length ? adminUI.invites.map(iv =>
+'<div class="card pcard"><div class="pcard-title" style="font-family:ui-monospace,Consolas,monospace">' + esc(iv.code) + '</div><div class="pcard-meta"><span class="badge ' + (iv.status === 'active' ? 'badge--ok' : iv.status === 'used' ? 'badge--vio' : 'badge--warn') + '">' + iv.status + '</span><span>до ' + fmtDate(iv.expiresAt) + '</span></div><div class="pcard-meta"><span>' + (iv.usedBy ? 'Использован: ' + esc(iv.usedBy) : 'Не использован') + '</span></div>'
++ '<div class="pcard-actions"><button class="btn btn--ghost btn--sm" type="button" data-action="copy-text" data-id="' + esc(iv.code) + '">⧉ Копировать</button>' + (iv.status === 'active' ? '<button class="btn btn--danger btn--sm" type="button" data-action="invite-revoke" data-id="' + esc(iv.code) + '">✕ Отозвать</button>' : '') + '</div></div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">🎟</div>Приглашений нет</div>') + '</div>';
+} else {
+body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div><pre class="diag-rules" style="max-height:52vh;overflow:auto">' + (adminUI.lines.length ? adminUI.lines.map(esc).join('\n') : 'Журнал пуст') + '</pre>';
+}
+return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Панель администратора 🛡</h2><p class="screen-sub in" style="--i:0">Вы вошли как ' + esc(me.name || '') + ' (' + esc(me.login || '') + ')</p>'
++ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
++ body + '</div>';
+}
+function mountAdminPanel(){ Music.stop(); }
+async function adminLoad(){
+try {
+if (adminUI.tab === 'admins') adminUI.admins = (await KvizAuth.call('admin-list')).admins || [];
+else if (adminUI.tab === 'invites') adminUI.invites = (await KvizAuth.call('invite-list')).invites || [];
+else adminUI.lines = (await KvizAuth.call('audit-read')).lines || [];
+} catch(e){ toast(fbErrText(e), 'err'); }
+render(true);
+}
+function openAdminPanel(){ uiScreen = 'adminPanel'; adminLoad(); }
 function tplLanding(){
 const total = allPacks().length;
 const qs = allPacks().reduce((s,p) => s + packTotal(p), 0);
@@ -2863,7 +2919,8 @@ return '<div class="screen screen--narrow" style="max-width:470px">'
 + '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button>'
 + '<button class="btn btn--primary btn--big" type="submit">Открыть доступ 🔓</button></div>'
 + '</form>'
-+ '<p class="hint in" style="--i:1;text-align:center;margin-top:1rem">Игрокам пароль не нужен — они входят по PIN или QR-коду с экрана ведущего.</p></div>';
++ '<div class="net-row in" style="--i:1;margin-top:1rem"><button class="btn btn--ghost btn--sm" type="button" data-action="invite-open">🎟 Активировать приглашение</button></div>'
++ '<p class="hint in" style="--i:2;text-align:center;margin-top:.6rem">Игрокам пароль не нужен — они входят по PIN или QR-коду с экрана ведущего.</p></div>';
 }
 function tplSetup(){
 const packCards = allPacks().map(packRadioHTML).join('');
@@ -2874,8 +2931,7 @@ const finHint = cur && cur.final ? '<p class="hint" style="margin-top:.5rem">�
 const factHint = cur ? '<p class="hint" style="margin-top:.35rem">💡 Фактов-пояснений в наборе: ' + packFactCount(cur) + ' из ' + packTotal(cur) + ' — они показываются после правильного ответа.</p>' : '';
 return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--i:0">Новая игра 🎤</h2>'
 + '<p class="screen-sub in" style="--i:0">Выберите набор вопросов и правила</p>'
-+ '<div class="net-row in" style="--i:0;margin-top:.8rem"><span class="chip chip--ok">🔓 Доступ ведущего открыт</span><button class="chip chip--pin" type="button" data-action="lock-host">🔒 Заблокировать</button></div>'
-+ '<form id="setupForm" class="card setup-card in" style="--i:1" autocomplete="off">'
++ '<div class="net-row in" style="--i:0;margin-top:.8rem"><span class="chip chip--ok">🔓 Доступ ведущего открыт</span><button class="chip chip--pin" type="button" data-action="lock-host">🔒 Заблокировать</button>' + (window.KvizAuth && KvizAuth.me() && KvizAuth.me().role === 'owner' ? '<button class="chip chip--pin" type="button" data-action="open-admin">🛡 Панель администратора</button>' : '') + '</div>' + '<form id="setupForm" class="card setup-card in" style="--i:1" autocomplete="off">'
 + '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:.6rem"><span class="field-label" style="margin:0">Набор вопросов</span><button class="btn btn--ghost btn--sm" type="button" data-action="go-packs">📚 Редактор наборов</button></div><div class="packs">' + packCards + '</div>' + finHint + factHint + '</div>'
 + '<div class="field"><span class="field-label">Свои вопросы из JSON</span><div class="dropzone" id="dropzone" data-action="pick-file" role="button" tabindex="0"><div class="dz-icon">📂</div><div><b>Перетащите файл или нажмите для выбора</b><br><span class="hint">Поля text, answers, correct, fact, image, answerImage, audio, final</span></div></div><p class="hint">correct — номер правильного ответа от 1 до N, fact — пояснение после ответа. Медиа можно добавить позже в редакторе.</p></div>'
 + '<div class="field"><span class="field-label">Время на вопрос по умолчанию</span><div class="seg">' + timeBtns + '</div></div>'
@@ -3093,6 +3149,7 @@ if (role === 'none') {
 if (uiScreen === 'hostLogin') return {key:'hostLogin', html:tplHostLogin(), mount:mountHostLogin};
 if (uiScreen === 'setup') return {key:'setup-' + setup.packId, html:tplSetup(), mount:mountSetup};
 if (uiScreen === 'join') return {key:'join', html:tplJoin(), mount:mountJoin};
+if (uiScreen === 'adminPanel' && hostUnlocked && window.KvizAuth && KvizAuth.me() && KvizAuth.me().role === 'owner') return {key:'admin', html:tplAdminPanel(), mount:mountAdminPanel};
 if (uiScreen === 'packs') return {key:'packs', html:tplPacks()};
 if (uiScreen === 'editor' && editor.pack) return {key:'editor-' + editor.pack.id + '-' + editor.qi + '-' + editor.prev, html:tplEditor(), mount:mountEditor};
 return {key:'landing', html:tplLanding()};
@@ -3203,6 +3260,7 @@ if (role === 'host' && room) c.innerHTML = '<button class="chip chip--pin" type=
 else if (role === 'player' && me) c.innerHTML = '<span class="chip">' + esc(me.emoji) + ' ' + esc(me.name) + '</span>';
 else if (uiScreen === 'editor' && editor.pack) c.innerHTML = '<span class="chip">✎ ' + esc(editor.pack.name) + '</span>';
 else if (uiScreen === 'packs') c.innerHTML = '<span class="chip">📚 Наборы вопросов</span>';
+else if (uiScreen === 'adminPanel') c.innerHTML = '<span class="chip">🛡 Панель администратора</span>';
 else if (uiScreen === 'hostLogin') c.innerHTML = '<span class="chip chip--warn">🔐 Раздел ведущего</span>';
 else if (uiScreen === 'setup') c.innerHTML = '<span class="chip chip--ok">🔓 ' + esc(window.KvizAuth && KvizAuth.me() ? KvizAuth.me().name : 'Ведущий') + '</span>';
 else c.innerHTML = '';
@@ -3311,6 +3369,7 @@ while (box.children.length > 4) box.firstChild.remove();
 }
 function openModal(o){
 modalCb = o.cb || null;
+modalCancelCb = o.cancelCb || null;
 byId('modalTitle').textContent = o.title;
 const t = byId('modalText');
 if (o.html) t.innerHTML = o.html; else t.textContent = o.text || '';
@@ -3505,6 +3564,17 @@ else if (a === 'bgm-test') BgMusic.test();
 else if (a === 'answer') doAnswer(Number(btn.dataset.i));
 else if (a === 'player-home') { doLeave(); render(true); }
 else if (a === 'retry-conn') retryConn();
+else if (a === 'open-admin') openAdminPanel();
+else if (a === 'admin-tab') { adminUI.tab = id; adminLoad(); }
+else if (a === 'admin-refresh') adminLoad();
+else if (a === 'copy-text') copyText(id, 'Скопировано: ' + id);
+else if (a === 'admin-create-open') openModal({ title:'Новый администратор', html:'<input class="input" id="acLogin" placeholder="Логин (латиница, 3–24)" autocapitalize="none"><input class="input" id="acName" placeholder="Имя для отображения" style="margin-top:8px"><input class="input" id="acPass" type="password" placeholder="Пароль (минимум 8 символов)" style="margin-top:8px">', ok:'Создать', cb:async () => { try { await KvizAuth.call('admin-create', { login: byId('acLogin').value, name: byId('acName').value, password: byId('acPass').value }); toast('Администратор создан', 'ok'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'admin-status') KvizAuth.call('admin-list').then(r => { const t = (r.admins || []).find(x => x.login === id); return KvizAuth.call('admin-set-status', { login: id, status: t && t.status === 'active' ? 'disabled' : 'active' }); }).then(() => { toast('Статус обновлён', 'ok'); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
+else if (a === 'admin-reset') openModal({ title:'Сбросить пароль ' + id + '?', text:'Будет создан временный пароль; при первом входе администратор обязан его сменить.', ok:'Сбросить', danger:true, cb:async () => { try { const r = await KvizAuth.call('admin-reset-pass', { login: id }); openModal({ title:'Временный пароль', html:'<p>Передайте его администратору лично:</p><pre class="diag-rules">' + esc(r.tempPassword) + '</pre>', ok:'Копировать', cb:() => copyText(r.tempPassword, 'Пароль скопирован') }); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'admin-del') openModal({ title:'Удалить администратора ' + id + '?', text:'Доступ будет отозван немедленно; уже идущие игры не прервутся.', ok:'Удалить', danger:true, cb:async () => { try { await KvizAuth.call('admin-delete', { login: id }); toast('Администратор удалён', 'ok'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'invite-create') KvizAuth.call('invite-create').then(r => { openModal({ title:'Приглашение создано', html:'<p>Передайте этот код человеку — на сайте он выберет «Активировать приглашение»:</p><pre class="diag-rules">' + esc(r.invite.code) + '</pre><p class="hint">Одноразовое, действует 7 дней.</p>', ok:'Копировать', cb:() => copyText(r.invite.code, 'Код скопирован') }); if (adminUI.tab === 'invites') adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
+else if (a === 'invite-revoke') KvizAuth.call('invite-revoke', { code: id }).then(() => { toast('Приглашение отозвано', 'ok'); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
+else if (a === 'invite-open') openModal({ title:'Активировать приглашение', html:'<input class="input" id="ivCode" placeholder="Код KVIZ-XXXX-XXXX" autocapitalize="characters"><input class="input" id="ivLogin" placeholder="Ваш логин (латиница)" style="margin-top:8px" autocapitalize="none"><input class="input" id="ivName" placeholder="Имя для отображения" style="margin-top:8px"><input class="input" id="ivPass" type="password" placeholder="Пароль (минимум 8 символов)" style="margin-top:8px"><input class="input" id="ivPass2" type="password" placeholder="Повторите пароль" style="margin-top:8px">', ok:'Создать аккаунт и войти', cb:async () => { const p1 = byId('ivPass').value, p2 = byId('ivPass2').value; if (p1 !== p2) { toast('Пароли не совпадают', 'err'); return; } try { await KvizAuth.redeemInvite(byId('ivCode').value, byId('ivLogin').value, byId('ivName').value, p1); hostUnlocked = true; store.sset(K_HOK, '1'); uiScreen = 'setup'; render(true); Confetti.burst(innerWidth/2, innerHeight*.3, 60); toast('Доступ открыт — добро пожаловать!', 'ok'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
