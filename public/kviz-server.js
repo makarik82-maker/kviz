@@ -188,6 +188,9 @@ window.KvizAuth = {
     if (!(token && tokenExp > Date.now())) return Promise.reject(srvErr('PERMISSION_DENIED'));
     return waitOpen(6000).then(() => request(opName, payload || {}));
   },
+    pub(opName, payload){
+    return waitOpen(6000).then(() => request(opName, payload || {}));
+  },
   async redeemInvite(code, login, name, password){
     const lg = String(login || '').trim().toLowerCase(), p = String(password || '');
     if (!lg || !p.trim()) throw srvErr('EMPTY');
