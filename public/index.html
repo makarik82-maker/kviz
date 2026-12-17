@@ -2849,7 +2849,7 @@ return '<div class="fact-card in" style="--i:' + i + '"><span class="fact-ico" a
 }
 /* ==================== ШАБЛОНЫ ==================== */
 /* ==================== ПАНЕЛЬ ВЛАДЕЛЬЦА ==================== */
-const adminUI = { tab:'admins', admins:[], invites:[], lines:[] };
+const adminUI = { tab:'admins', admins:[], invites:[], requests:[], lines:[] };
 function fmtDate(ts){ return ts ? new Date(ts).toLocaleString('ru-RU', {day:'2-digit', month:'2-digit', year:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—'; }
 function tplAdminPanel(){
 const me = (window.KvizAuth && KvizAuth.me()) || {};
@@ -2867,11 +2867,21 @@ body = '<div class="toolbar"><button class="btn btn--primary btn--sm" type="butt
 + '<div class="pack-grid">' + (adminUI.invites.length ? adminUI.invites.map(iv =>
 '<div class="card pcard"><div class="pcard-title" style="font-family:ui-monospace,Consolas,monospace">' + esc(iv.code) + '</div><div class="pcard-meta"><span class="badge ' + (iv.status === 'active' ? 'badge--ok' : iv.status === 'used' ? 'badge--vio' : 'badge--warn') + '">' + iv.status + '</span><span>до ' + fmtDate(iv.expiresAt) + '</span></div><div class="pcard-meta"><span>' + (iv.usedBy ? 'Использован: ' + esc(iv.usedBy) : 'Не использован') + '</span></div>'
 + '<div class="pcard-actions"><button class="btn btn--ghost btn--sm" type="button" data-action="copy-text" data-id="' + esc(iv.code) + '">⧉ Копировать</button>' + (iv.status === 'active' ? '<button class="btn btn--danger btn--sm" type="button" data-action="invite-revoke" data-id="' + esc(iv.code) + '">✕ Отозвать</button>' : '') + '</div></div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">🎟</div>Приглашений нет</div>') + '</div>';
+} else if (adminUI.tab === 'requests'){
+body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div>'
++ '<div class="pack-grid">' + (adminUI.requests.length ? adminUI.requests.map(rq =>
+'<div class="card pcard"><div class="pcard-head"><div class="pcard-emoji">' + (rq.status === 'pending' ? '📨' : rq.status === 'approved' ? '✅' : '⛔') + '</div><div style="min-width:0"><div class="pcard-title">' + esc(rq.name) + '</div><div class="pcard-meta"><span>' + esc(rq.contact) + '</span><span class="badge ' + (rq.status === 'pending' ? 'badge--warn' : rq.status === 'approved' ? 'badge--ok' : 'badge--mag') + '">' + rq.status + '</span></div></div></div>'
++ (rq.comment ? '<p class="hint">' + esc(rq.comment) + '</p>' : '')
++ '<div class="pcard-meta"><span>Заявка: ' + fmtDate(rq.createdAt) + '</span><span>№ ' + esc(rq.ticket) + '</span></div>'
++ (rq.status === 'pending'
+? '<div class="pcard-actions"><button class="btn btn--primary btn--sm" type="button" data-action="request-approve" data-id="' + esc(rq.id) + '">✅ Одобрить</button><button class="btn btn--danger btn--sm" type="button" data-action="request-reject" data-id="' + esc(rq.id) + '">⛔ Отклонить</button></div>'
+: (rq.inviteCode ? '<p class="hint">Приглашение: <b>' + esc(rq.inviteCode) + '</b>' + (rq.inviteUsed ? ' — использовано' : ' — ещё не активировано') + '</p>' : ''))
++ '</div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">📨</div>Заявок нет</div>') + '</div>';
 } else {
 body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div><pre class="diag-rules" style="max-height:52vh;overflow:auto">' + (adminUI.lines.length ? adminUI.lines.map(esc).join('\n') : 'Журнал пуст') + '</pre>';
 }
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Панель администратора 🛡</h2><p class="screen-sub in" style="--i:0">Вы вошли как ' + esc(me.name || '') + ' (' + esc(me.login || '') + ')</p>'
-+ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
++ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
 + body + '</div>';
 }
 function mountAdminPanel(){ Music.stop(); }
@@ -2879,6 +2889,7 @@ async function adminLoad(){
 try {
 if (adminUI.tab === 'admins') adminUI.admins = (await KvizAuth.call('admin-list')).admins || [];
 else if (adminUI.tab === 'invites') adminUI.invites = (await KvizAuth.call('invite-list')).invites || [];
+else if (adminUI.tab === 'requests') adminUI.requests = (await KvizAuth.call('request-list')).requests || [];
 else adminUI.lines = (await KvizAuth.call('audit-read')).lines || [];
 } catch(e){ toast(fbErrText(e), 'err'); }
 render(true);
@@ -2919,7 +2930,7 @@ return '<div class="screen screen--narrow" style="max-width:470px">'
 + '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button>'
 + '<button class="btn btn--primary btn--big" type="submit">Открыть доступ 🔓</button></div>'
 + '</form>'
-+ '<div class="net-row in" style="--i:1;margin-top:1rem"><button class="btn btn--ghost btn--sm" type="button" data-action="invite-open">🎟 Активировать приглашение</button></div>'
++ '<div class="net-row in" style="--i:1;margin-top:1rem"><button class="btn btn--ghost btn--sm" type="button" data-action="invite-open">🎟 Активировать приглашение</button><button class="btn btn--ghost btn--sm" type="button" data-action="request-open">📨 Запросить доступ</button><button class="btn btn--ghost btn--sm" type="button" data-action="request-check">🔎 Проверить заявку</button></div>'
 + '<p class="hint in" style="--i:2;text-align:center;margin-top:.6rem">Игрокам пароль не нужен — они входят по PIN или QR-коду с экрана ведущего.</p></div>';
 }
 function tplSetup(){
@@ -3575,6 +3586,10 @@ else if (a === 'admin-del') openModal({ title:'Удалить администр
 else if (a === 'invite-create') KvizAuth.call('invite-create').then(r => { openModal({ title:'Приглашение создано', html:'<p>Передайте этот код человеку — на сайте он выберет «Активировать приглашение»:</p><pre class="diag-rules">' + esc(r.invite.code) + '</pre><p class="hint">Одноразовое, действует 7 дней.</p>', ok:'Копировать', cb:() => copyText(r.invite.code, 'Код скопирован') }); if (adminUI.tab === 'invites') adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'invite-revoke') KvizAuth.call('invite-revoke', { code: id }).then(() => { toast('Приглашение отозвано', 'ok'); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'invite-open') openModal({ title:'Активировать приглашение', html:'<input class="input" id="ivCode" placeholder="Код KVIZ-XXXX-XXXX" autocapitalize="characters"><input class="input" id="ivLogin" placeholder="Ваш логин (латиница)" style="margin-top:8px" autocapitalize="none"><input class="input" id="ivName" placeholder="Имя для отображения" style="margin-top:8px"><input class="input" id="ivPass" type="password" placeholder="Пароль (минимум 8 символов)" style="margin-top:8px"><input class="input" id="ivPass2" type="password" placeholder="Повторите пароль" style="margin-top:8px">', ok:'Создать аккаунт и войти', cb:async () => { const p1 = byId('ivPass').value, p2 = byId('ivPass2').value; if (p1 !== p2) { toast('Пароли не совпадают', 'err'); return; } try { await KvizAuth.redeemInvite(byId('ivCode').value, byId('ivLogin').value, byId('ivName').value, p1); hostUnlocked = true; store.sset(K_HOK, '1'); uiScreen = 'setup'; render(true); Confetti.burst(innerWidth/2, innerHeight*.3, 60); toast('Доступ открыт — добро пожаловать!', 'ok'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'request-open') openModal({ title:'Запросить доступ', html:'<p>Оставьте заявку: владелец рассмотрит её и передаст вам пригласительный код.</p><input class="input" id="rqName" placeholder="Ваше имя" maxlength="24"><input class="input" id="rqContact" placeholder="Контакт для связи (email или @telegram)" maxlength="64" style="margin-top:8px"><textarea class="textarea" id="rqComment" placeholder="Пара слов о себе (необязательно)" maxlength="200" style="margin-top:8px"></textarea>', ok:'Отправить заявку', cb:async () => { try { const r = await KvizAuth.pub('request-create', { name: byId('rqName').value, contact: byId('rqContact').value, comment: byId('rqComment').value }); openModal({ title:'Заявка отправлена', html:'<p>Сохраните номер — по нему проверяется статус и выдаётся приглашение:</p><pre class="diag-rules">' + esc(r.ticket) + '</pre><p class="hint">Кнопка «Проверить заявку» есть на экране входа.</p>', ok:'Копировать номер', cb:() => copyText(r.ticket, 'Номер заявки скопирован') }); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'request-check') openModal({ title:'Проверить заявку', html:'<input class="input" id="rqTicket" placeholder="Номер заявки REQ-XXXX-XXXX" autocapitalize="characters">', ok:'Проверить', cb:async () => { try { const r = await KvizAuth.pub('request-status', { ticket: byId('rqTicket').value }); const txt = r.status === 'pending' ? 'Заявка на рассмотрении. Ожидайте решения владельца.' : r.status === 'rejected' ? 'Заявка отклонена.' : 'Заявка одобрена! Ваш пригласительный код:'; const hasCode = r.status === 'approved' && r.inviteCode && !r.inviteUsed; openModal({ title:'Статус заявки', html:'<p>' + txt + '</p>' + (r.status === 'approved' && r.inviteCode ? '<pre class="diag-rules">' + esc(r.inviteCode) + '</pre><p class="hint">' + (r.inviteUsed ? 'Приглашение уже использовано.' : 'Введите этот код в форме «Активировать приглашение» на экране входа.') + '</p>' : ''), ok: hasCode ? 'Копировать код' : 'Закрыть', cb: hasCode ? () => copyText(r.inviteCode, 'Код скопирован') : null }); } catch(e){ toast('Заявка не найдена: проверьте номер', 'err'); } } });
+else if (a === 'request-approve') KvizAuth.call('request-decide', { id, decision: 'approve' }).then(r => { openModal({ title:'Заявка одобрена', html:'<p>Передайте заявителю пригласительный код (он также увидит его при проверке номера заявки):</p><pre class="diag-rules">' + esc(r.inviteCode) + '</pre>', ok:'Копировать', cb:() => copyText(r.inviteCode, 'Код скопирован') }); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
+else if (a === 'request-reject') openModal({ title:'Отклонить заявку?', text:'Заявитель увидит статус «отклонена» при проверке номера заявки.', ok:'Отклонить', danger:true, cb:async () => { try { await KvizAuth.call('request-decide', { id, decision: 'reject' }); toast('Заявка отклонена', 'info'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
