@@ -22,6 +22,7 @@ const PASS_FILE = path.join(DATA_DIR, 'password.json');
 const BGM_FILE = path.join(DATA_DIR, 'bgm.json');
 const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
 const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
+const REQUESTS_FILE = path.join(DATA_DIR, 'requests.json');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
 const ROOM_GRACE = 120 * 1000;
@@ -175,7 +176,22 @@ function redeemAllowed(ip){
   a.n++;
   return true;
 }
-
+/* ---------- Заявки на доступ ---------- */
+let requests = [];
+function loadRequests(){
+  try { const a = JSON.parse(fs.readFileSync(REQUESTS_FILE, 'utf8')); requests = Array.isArray(a) ? a : []; }
+  catch(e){ requests = []; }
+}
+function saveRequests(){ fs.writeFileSync(REQUESTS_FILE, JSON.stringify(requests, null, 2)); }
+const requestAttempts = new Map();
+function requestAllowed(ip){
+  const now = Date.now();
+  const a = requestAttempts.get(ip);
+  if (!a || now > a.until){ requestAttempts.set(ip, { n: 1, until: now + 60 * 60 * 1000 }); return true; }
+  if (a.n >= 5) return false;
+  a.n++;
+  return true;
+}
 /* ---------- Дерево данных ---------- */
 const tree = new Map();
 function parsePath(p){
@@ -414,6 +430,8 @@ async function handleOp(conn, m){
     const rec = { id: 'a' + nid(), login, name, salt, hash: hashPass(pass, salt), role: 'admin', status: 'active', createdAt: Date.now(), createdBy: 'invite:' + code, lastLoginAt: Date.now() };
     admins.push(rec);
     iv.usedBy = login; iv.usedAt = Date.now();
+    const rq = requests.find(x => x.inviteCode === iv.code);
+    if (rq) { rq.inviteUsed = true; saveRequests(); }
     saveAdminsSync(); saveInvites();
     audit('invite_redeem', conn.ip, login, code);
     const token = crypto.randomBytes(24).toString('hex');
@@ -427,6 +445,43 @@ async function handleOp(conn, m){
     let txt = '';
     try { txt = fs.readFileSync(AUDIT_FILE, 'utf8'); } catch(e){}
     return { lines: txt.split('\n').filter(Boolean).slice(-200).reverse() };
+  }
+    if (op === 'request-create'){
+    if (!requestAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
+    const name = String(m.name || '').trim().slice(0, 24);
+    const contact = String(m.contact || '').trim().slice(0, 64);
+    const comment = String(m.comment || '').trim().slice(0, 200);
+    if (!name || !contact) throw srvErr('BAD_REQUEST');
+    const rec = { id: 'r' + nid(), ticket: 'REQ-' + crypto.randomBytes(2).toString('hex').toUpperCase() + '-' + crypto.randomBytes(2).toString('hex').toUpperCase(),
+      name, contact, comment, status: 'pending', createdAt: Date.now(), ip: conn.ip, decidedBy: null, decidedAt: null, inviteCode: null, inviteUsed: false };
+    requests.push(rec); saveRequests();
+    audit('request_create', conn.ip, '-', rec.ticket);
+    return { ticket: rec.ticket };
+  }
+  if (op === 'request-status'){
+    const rec = requests.find(x => x.ticket === String(m.ticket || '').trim().toUpperCase());
+    if (!rec) throw srvErr('NOT_FOUND');
+    return { status: rec.status, name: rec.name, inviteCode: rec.status === 'approved' ? rec.inviteCode : null, inviteUsed: rec.inviteUsed, decidedAt: rec.decidedAt };
+  }
+  if (op === 'request-list'){
+    if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
+    return { requests: requests.slice().sort((x, y) => y.createdAt - x.createdAt).map(r => ({ id: r.id, ticket: r.ticket, name: r.name, contact: r.contact, comment: r.comment, status: r.status, createdAt: r.createdAt, inviteCode: r.inviteCode, inviteUsed: r.inviteUsed, decidedBy: r.decidedBy })) };
+  }
+  if (op === 'request-decide'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const rec = requests.find(x => x.id === String(m.id || '')); if (!rec) throw srvErr('NOT_FOUND');
+    if (rec.status !== 'pending') throw srvErr('BAD_STATE');
+    if (m.decision === 'approve'){
+      const iv = { code: newInviteCode(), createdBy: o.login, createdAt: Date.now(), expiresAt: Date.now() + INVITE_TTL, usedBy: null, usedAt: null, revoked: false, forRequest: rec.ticket };
+      invites.push(iv); saveInvites();
+      rec.status = 'approved'; rec.inviteCode = iv.code; rec.decidedBy = o.login; rec.decidedAt = Date.now();
+      audit('request_approve', conn.ip, o.login, rec.ticket + ' invite=' + iv.code);
+    } else {
+      rec.status = 'rejected'; rec.decidedBy = o.login; rec.decidedAt = Date.now();
+      audit('request_reject', conn.ip, o.login, rec.ticket);
+    }
+    saveRequests();
+    return { inviteCode: rec.inviteCode };
   }
   const parts = parsePath(m.path);
   const pStr = parts.join('/');
@@ -596,6 +651,7 @@ setInterval(() => {
 /* ---------- Старт ---------- */
 initAdmins();
 loadInvites();
+loadRequests();
 cliAdmins();
 httpServer.listen(PORT, () => {
   console.log('Квиз-сервер запущен: http://localhost:' + PORT);
