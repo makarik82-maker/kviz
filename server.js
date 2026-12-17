@@ -21,6 +21,7 @@ const ADMINS_FILE = path.join(DATA_DIR, 'admins.json');
 const PASS_FILE = path.join(DATA_DIR, 'password.json');
 const BGM_FILE = path.join(DATA_DIR, 'bgm.json');
 const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
+const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
 const ROOM_GRACE = 120 * 1000;
@@ -149,6 +150,30 @@ function activeAdmin(conn){
   if (!conn || !(conn.tokenExp > Date.now())) return null;
   const a = adminById(conn.adminId);
   return a && a.status === 'active' ? a : null;
+}
+function ownerAdmin(conn){ const a = activeAdmin(conn); return a && a.role === 'owner' ? a : null; }
+
+/* ---------- Приглашения ---------- */
+const INVITE_TTL = 7 * 24 * 3600 * 1000;
+let invites = [];
+function loadInvites(){
+  try { const a = JSON.parse(fs.readFileSync(INVITES_FILE, 'utf8')); invites = Array.isArray(a) ? a : []; }
+  catch(e){ invites = []; }
+}
+function saveInvites(){ fs.writeFileSync(INVITES_FILE, JSON.stringify(invites, null, 2)); }
+const newInviteCode = () => 'KVIZ-' + crypto.randomBytes(2).toString('hex').toUpperCase() + '-' + crypto.randomBytes(2).toString('hex').toUpperCase();
+function inviteView(iv){
+  return { code: iv.code, status: iv.usedBy ? 'used' : (iv.revoked ? 'revoked' : (iv.expiresAt < Date.now() ? 'expired' : 'active')),
+    createdAt: iv.createdAt, expiresAt: iv.expiresAt, usedBy: iv.usedBy || null, createdBy: iv.createdBy };
+}
+const redeemAttempts = new Map();
+function redeemAllowed(ip){
+  const now = Date.now();
+  const a = redeemAttempts.get(ip);
+  if (!a || now > a.until){ redeemAttempts.set(ip, { n: 1, until: now + 10 * 60 * 1000 }); return true; }
+  if (a.n >= 8) return false;
+  a.n++;
+  return true;
 }
 
 /* ---------- Дерево данных ---------- */
@@ -301,7 +326,7 @@ async function handleOp(conn, m){
     conn.tokenExp = exp; conn.adminId = a.id;
     a.lastLoginAt = Date.now();
     saveAdminsSync();
-    return { token, expiresAt: exp, admin: { login: a.login, name: a.name, role: a.role } };
+    return { token, expiresAt: exp, mustChange: !!a.mustChange, admin: { login: a.login, name: a.name, role: a.role } };
   }
   if (op === 'auth'){
     const rec = tokens.get(String(m.token || ''));
@@ -310,6 +335,98 @@ async function handleOp(conn, m){
     if (!rec || rec.exp < Date.now() || !a || a.status !== 'active') throw srvErr('BAD_TOKEN');
     conn.tokenExp = rec.exp; conn.adminId = a.id;
     return { expiresAt: rec.exp, admin: { login: a.login, name: a.name, role: a.role } };
+  }
+     if (op === 'admin-list'){
+    if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
+    return { admins: admins.map(a => ({ login: a.login, name: a.name, role: a.role, status: a.status, createdAt: a.createdAt, createdBy: a.createdBy, lastLoginAt: a.lastLoginAt || 0 })) };
+  }
+  if (op === 'admin-create'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const login = normLogin(m.login), pass = String(m.password || ''), name = String(m.name || login).slice(0, 24);
+    if (!LOGIN_RE.test(login)) throw srvErr('BAD_LOGIN');
+    if (pass.length < 8) throw srvErr('BAD_PASSWORD_SHORT');
+    if (findAdmin(login)) throw srvErr('LOGIN_TAKEN');
+    const salt = crypto.randomBytes(16).toString('hex');
+    admins.push({ id: 'a' + nid(), login, name, salt, hash: hashPass(pass, salt), role: 'admin', status: 'active', createdAt: Date.now(), createdBy: o.login, lastLoginAt: 0 });
+    saveAdminsSync(); audit('admin_create', conn.ip, o.login, 'target=' + login);
+    return {};
+  }
+  if (op === 'admin-set-status'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const a = findAdmin(normLogin(m.login)); if (!a) throw srvErr('NOT_FOUND');
+    if (a.role === 'owner') throw srvErr('PERMISSION_DENIED');
+    a.status = m.status === 'active' ? 'active' : 'disabled';
+    saveAdminsSync(); audit('admin_status', conn.ip, o.login, 'target=' + a.login + ' status=' + a.status);
+    return {};
+  }
+  if (op === 'admin-delete'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const a = findAdmin(normLogin(m.login)); if (!a) throw srvErr('NOT_FOUND');
+    if (a.role === 'owner') throw srvErr('PERMISSION_DENIED');
+    admins = admins.filter(x => x.id !== a.id);
+    for (const [tk, rec] of tokens) if (rec.adminId === a.id) tokens.delete(tk);
+    saveAdminsSync(); audit('admin_delete', conn.ip, o.login, 'target=' + a.login);
+    return {};
+  }
+  if (op === 'admin-reset-pass'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const a = findAdmin(normLogin(m.login)); if (!a) throw srvErr('NOT_FOUND');
+    const temp = crypto.randomBytes(6).toString('base64url');
+    a.salt = crypto.randomBytes(16).toString('hex'); a.hash = hashPass(temp, a.salt); a.mustChange = true;
+    for (const [tk, rec] of tokens) if (rec.adminId === a.id) tokens.delete(tk);
+    saveAdminsSync(); audit('admin_reset', conn.ip, o.login, 'target=' + a.login);
+    return { tempPassword: temp };
+  }
+  if (op === 'change-pass'){
+    const a = activeAdmin(conn); if (!a) throw srvErr('PERMISSION_DENIED');
+    const pass = String(m.password || '');
+    if (pass.length < 8) throw srvErr('BAD_PASSWORD_SHORT');
+    a.salt = crypto.randomBytes(16).toString('hex'); a.hash = hashPass(pass, a.salt); a.mustChange = false;
+    saveAdminsSync(); audit('pass_change', conn.ip, a.login);
+    return {};
+  }
+  if (op === 'invite-create'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const iv = { code: newInviteCode(), createdBy: o.login, createdAt: Date.now(), expiresAt: Date.now() + INVITE_TTL, usedBy: null, usedAt: null, revoked: false };
+    invites.push(iv); saveInvites(); audit('invite_create', conn.ip, o.login, iv.code);
+    return { invite: inviteView(iv) };
+  }
+  if (op === 'invite-list'){
+    if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
+    return { invites: invites.map(inviteView).sort((x, y) => y.createdAt - x.createdAt) };
+  }
+  if (op === 'invite-revoke'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const iv = invites.find(x => x.code === String(m.code || '')); if (!iv) throw srvErr('NOT_FOUND');
+    iv.revoked = true; saveInvites(); audit('invite_revoke', conn.ip, o.login, iv.code);
+    return {};
+  }
+  if (op === 'invite-redeem'){
+    if (!redeemAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
+    const code = String(m.code || '').trim().toUpperCase();
+    const login = normLogin(m.login), pass = String(m.password || ''), name = String(m.name || login).slice(0, 24);
+    const iv = invites.find(x => x.code === code);
+    if (!iv || iv.usedBy || iv.revoked || iv.expiresAt < Date.now()) throw srvErr('BAD_INVITE');
+    if (!LOGIN_RE.test(login)) throw srvErr('BAD_LOGIN');
+    if (pass.length < 8) throw srvErr('BAD_PASSWORD_SHORT');
+    if (findAdmin(login)) throw srvErr('LOGIN_TAKEN');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const rec = { id: 'a' + nid(), login, name, salt, hash: hashPass(pass, salt), role: 'admin', status: 'active', createdAt: Date.now(), createdBy: 'invite:' + code, lastLoginAt: Date.now() };
+    admins.push(rec);
+    iv.usedBy = login; iv.usedAt = Date.now();
+    saveAdminsSync(); saveInvites();
+    audit('invite_redeem', conn.ip, login, code);
+    const token = crypto.randomBytes(24).toString('hex');
+    const exp = Date.now() + TOKEN_TTL;
+    tokens.set(token, { exp, adminId: rec.id });
+    conn.tokenExp = exp; conn.adminId = rec.id;
+    return { token, expiresAt: exp, admin: { login: rec.login, name: rec.name, role: rec.role } };
+  }
+  if (op === 'audit-read'){
+    if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
+    let txt = '';
+    try { txt = fs.readFileSync(AUDIT_FILE, 'utf8'); } catch(e){}
+    return { lines: txt.split('\n').filter(Boolean).slice(-200).reverse() };
   }
   const parts = parsePath(m.path);
   const pStr = parts.join('/');
@@ -478,6 +595,7 @@ setInterval(() => {
 
 /* ---------- Старт ---------- */
 initAdmins();
+loadInvites();
 cliAdmins();
 httpServer.listen(PORT, () => {
   console.log('Квиз-сервер запущен: http://localhost:' + PORT);
