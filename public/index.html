@@ -1494,7 +1494,9 @@ const PACKS = [
 ]}
 ];
 let customPacks = [];
-const allPacks = () => PACKS.concat(customPacks);
+let serverPacks = [], packsRef = null;
+const isAdminNow = () => !!(window.KvizAuth && KvizAuth.isHost());
+const allPacks = () => PACKS.concat(serverPacks).concat(customPacks.filter(p => !serverPacks.some(s => s.id === p.id)));
 const findPack = id => allPacks().find(p => p.id === id);
 const packTotal = p => p.questions.length + (p.final ? 1 : 0);
 const packAll = p => p.final ? p.questions.concat([p.final]) : p.questions;
@@ -1506,6 +1508,44 @@ try {
 const a = JSON.parse(store.get(K_PACKS));
 if (Array.isArray(a)) customPacks = a.filter(p => p && p.id && Array.isArray(p.questions));
 } catch(e){ customPacks = []; }
+}
+/* ==================== НАБОРЫ НА СЕРВЕРЕ ==================== */
+function serverPackOf(p){
+const c = clone(p);
+c.server = true;
+c.owner = (window.KvizAuth && KvizAuth.me() ? KvizAuth.me().login : '') || c.owner || '';
+delete c._migrating;
+return c;
+}
+async function ensurePackMedia(p){
+for (const q of packAll(p)) for (const r of [q.image, q.answerImage, q.audio]) if (r && r.id) await Media.ensure(r.id);
+}
+function syncPackToServer(p){
+if (!p || !p.custom || !isAdminNow()) return;
+if (netMode !== 'firebase' || !fbDb) return;
+ensurePackMedia(p).then(() => fbDb.ref('kviz/packs/' + p.id).set(serverPackOf(p)))
+.catch(e => { toast('Набор сохранён локально, но не выгрузился на сервер', 'err'); });
+}
+function subscribeServerPacks(){
+if (packsRef) { try { packsRef.off(); } catch(e){} packsRef = null; }
+if (netMode !== 'firebase' || !fbDb || !isAdminNow()) { serverPacks = []; return; }
+packsRef = fbDb.ref('kviz/packs');
+packsRef.on('value', s => {
+const v = s.val() || {};
+serverPacks = Object.keys(v).map(k => Object.assign({server:true}, v[k]))
+.filter(p => p && p.id && Array.isArray(p.questions))
+.sort((a,b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+migrateLocalPacks();
+render(true);
+}, () => {});
+}
+function migrateLocalPacks(){
+if (!isAdminNow() || netMode !== 'firebase' || !fbDb) return;
+customPacks.forEach(p => {
+if (p._migrating || serverPacks.some(s => s.id === p.id)) return;
+p._migrating = true;
+ensurePackMedia(p).then(() => fbDb.ref('kviz/packs/' + p.id).set(serverPackOf(p))).catch(() => {});
+});
 }
 function blankQuestion(){ return {q:'', options:['','','',''], correct:0, cat:'', fact:'', image:null, answerImage:null, audio:null, time:0}; }
 function cleanQuestion(q){
@@ -2145,6 +2185,7 @@ if (!changed) { err.textContent = 'Пароль не изменён — дост
 }
 hostUnlocked = true;
 store.sset(K_HOK, '1');
+subscribeServerPacks();
 AudioFX.play('unlock');
 uiScreen = 'setup';
 render(true);
@@ -2167,6 +2208,7 @@ if (btn) { btn.disabled = false; btn.textContent = 'Открыть доступ 
 function lockHost(){
 hostUnlocked = false;
 store.sdel(K_HOK); KvizAuth.logout();
+subscribeServerPacks();
 uiScreen = 'landing';
 Music.stop();
 render(true);
@@ -2498,7 +2540,7 @@ const eq = () => isFinalSel() ? editor.pack.final : editor.pack.questions[editor
 function openEditor(id, qi){
 let p = findPack(id);
 if (!p) return;
-if (!p.custom) {
+if (!p.custom || (p.server && !isAdminNow())) {
 p = clone(p);
 p.id = 'custom-' + uid();
 p.custom = true;
@@ -2530,13 +2572,17 @@ customPacks.push(c); persistPacks(); render(true);
 toast('Копия набора создана', 'ok');
 }
 function delPack(id){
+const si = serverPacks.findIndex(p => p.id === id);
 const i = customPacks.findIndex(p => p.id === id);
-if (i < 0) return;
-const p = customPacks[i];
-customPacks.splice(i, 1); persistPacks();
+if (si < 0 && i < 0) return;
+const p = si >= 0 ? serverPacks[si] : customPacks[i];
+if (p.server && !isAdminNow()) { toast('Удалять серверные наборы может только администратор', 'err'); return; }
+if (si >= 0) serverPacks.splice(si, 1);
+if (i >= 0) { customPacks.splice(i, 1); persistPacks(); }
+if (p.server && isAdminNow() && netMode === 'firebase' && fbDb) fbDb.ref('kviz/packs/' + id).remove().catch(() => {});
 if (setup.packId === id) setup.packId = allPacks()[0].id;
 render(true);
-toast('Набор «' + p.name + '» удалён', 'info', {label:'Вернуть', cb:() => { customPacks.splice(i,0,p); persistPacks(); render(true); toast('Набор восстановлен','ok'); }});
+toast('Набор «' + p.name + '» удалён', 'info', {label:'Вернуть', cb:() => { if (i >= 0) { customPacks.splice(i, 0, p); persistPacks(); } if (p.server) syncPackToServer(p); render(true); toast('Набор восстановлен', 'ok'); }});
 }
 function pushUndo(){ editor.undo.push(JSON.stringify(editor.pack)); if (editor.undo.length > 25) editor.undo.shift(); }
 function undoEdit(){
@@ -2556,7 +2602,9 @@ const p = clone(editor.pack);
 p.updatedAt = Date.now();
 const i = customPacks.findIndex(x => x.id === p.id);
 if (i >= 0) customPacks[i] = p; else customPacks.push(p);
+if (isAdminNow()) p.server = true;
 persistPacks();
+syncPackToServer(p);
 editor.dirty = false;
 setSaveInd('Сохранено ✓', false);
 if (!silent) toast('Набор сохранён', 'ok');
@@ -2744,10 +2792,10 @@ if (errs) badges += '<span class="badge badge--warn">⚠ ' + errs + '</span>';
 const del = p.custom ? '<button class="btn btn--danger btn--sm" type="button" data-action="del-pack" data-id="' + esc(p.id) + '">🗑</button>' : '';
 return '<div class="card pcard in" style="--i:' + Math.min(i,10) + '">'
 + '<div class="pcard-head"><div class="pcard-emoji">' + esc(p.emoji) + '</div><div style="min-width:0"><div class="pcard-title">' + esc(p.name) + '</div>'
-+ '<div class="pcard-meta"><span>' + total + ' вопросов</span>' + (p.custom ? '<span class="badge badge--vio">свой</span>' : '<span class="badge">встроенный</span>') + '</div></div></div>'
++ '<div class="pcard-meta"><span>' + total + ' вопросов</span>' + (p.server ? '<span class="badge badge--ok">☁ сервер</span>' : p.custom ? '<span class="badge badge--vio">локально</span>' : '<span class="badge">встроенный</span>') + (p.owner ? '<span class="badge">автор: ' + esc(p.owner) + '</span>' : '') + '</div></div></div>'
 + '<div class="pcard-meta">' + badges + '</div>'
 + '<div class="pcard-actions"><button class="btn btn--primary btn--sm" type="button" data-action="play-pack" data-id="' + esc(p.id) + '">▶ Играть</button>'
-+ '<button class="btn btn--ghost btn--sm" type="button" data-action="edit-pack" data-id="' + esc(p.id) + '">✎ ' + (p.custom ? 'Редактировать' : 'Своя копия') + '</button>'
++ '<button class="btn btn--ghost btn--sm" type="button" data-action="edit-pack" data-id="' + esc(p.id) + '">✎ ' + (p.custom && !(p.server && !isAdminNow()) ? 'Редактировать' : 'Своя копия') + '</button>'
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="dup-pack" data-id="' + esc(p.id) + '">⧉</button>'
 + del + '</div></div>';
 }
@@ -3585,7 +3633,7 @@ else if (a === 'admin-reset') openModal({ title:'Сбросить пароль '
 else if (a === 'admin-del') openModal({ title:'Удалить администратора ' + id + '?', text:'Доступ будет отозван немедленно; уже идущие игры не прервутся.', ok:'Удалить', danger:true, cb:async () => { try { await KvizAuth.call('admin-delete', { login: id }); toast('Администратор удалён', 'ok'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'invite-create') KvizAuth.call('invite-create').then(r => { openModal({ title:'Приглашение создано', html:'<p>Передайте этот код человеку — на сайте он выберет «Активировать приглашение»:</p><pre class="diag-rules">' + esc(r.invite.code) + '</pre><p class="hint">Одноразовое, действует 7 дней.</p>', ok:'Копировать', cb:() => copyText(r.invite.code, 'Код скопирован') }); if (adminUI.tab === 'invites') adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'invite-revoke') KvizAuth.call('invite-revoke', { code: id }).then(() => { toast('Приглашение отозвано', 'ok'); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
-else if (a === 'invite-open') openModal({ title:'Активировать приглашение', html:'<input class="input" id="ivCode" placeholder="Код KVIZ-XXXX-XXXX" autocapitalize="characters"><input class="input" id="ivLogin" placeholder="Ваш логин (латиница)" style="margin-top:8px" autocapitalize="none"><input class="input" id="ivName" placeholder="Имя для отображения" style="margin-top:8px"><input class="input" id="ivPass" type="password" placeholder="Пароль (минимум 8 символов)" style="margin-top:8px"><input class="input" id="ivPass2" type="password" placeholder="Повторите пароль" style="margin-top:8px">', ok:'Создать аккаунт и войти', cb:async () => { const p1 = byId('ivPass').value, p2 = byId('ivPass2').value; if (p1 !== p2) { toast('Пароли не совпадают', 'err'); return; } try { await KvizAuth.redeemInvite(byId('ivCode').value, byId('ivLogin').value, byId('ivName').value, p1); hostUnlocked = true; store.sset(K_HOK, '1'); uiScreen = 'setup'; render(true); Confetti.burst(innerWidth/2, innerHeight*.3, 60); toast('Доступ открыт — добро пожаловать!', 'ok'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'invite-open') openModal({ title:'Активировать приглашение', html:'<input class="input" id="ivCode" placeholder="Код KVIZ-XXXX-XXXX" autocapitalize="characters"><input class="input" id="ivLogin" placeholder="Ваш логин (латиница)" style="margin-top:8px" autocapitalize="none"><input class="input" id="ivName" placeholder="Имя для отображения" style="margin-top:8px"><input class="input" id="ivPass" type="password" placeholder="Пароль (минимум 8 символов)" style="margin-top:8px"><input class="input" id="ivPass2" type="password" placeholder="Повторите пароль" style="margin-top:8px">', ok:'Создать аккаунт и войти', cb:async () => { const p1 = byId('ivPass').value, p2 = byId('ivPass2').value; if (p1 !== p2) { toast('Пароли не совпадают', 'err'); return; } try { await KvizAuth.redeemInvite(byId('ivCode').value, byId('ivLogin').value, byId('ivName').value, p1); hostUnlocked = true; store.sset(K_HOK, '1'); subscribeServerPacks(); uiScreen = 'setup'; render(true); Confetti.burst(innerWidth/2, innerHeight*.3, 60); toast('Доступ открыт — добро пожаловать!', 'ok'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'request-open') openModal({ title:'Запросить доступ', html:'<p>Оставьте заявку: владелец рассмотрит её и передаст вам пригласительный код.</p><input class="input" id="rqName" placeholder="Ваше имя" maxlength="24"><input class="input" id="rqContact" placeholder="Контакт для связи (email или @telegram)" maxlength="64" style="margin-top:8px"><textarea class="textarea" id="rqComment" placeholder="Пара слов о себе (необязательно)" maxlength="200" style="margin-top:8px"></textarea>', ok:'Отправить заявку', cb:async () => { try { const r = await KvizAuth.pub('request-create', { name: byId('rqName').value, contact: byId('rqContact').value, comment: byId('rqComment').value }); openModal({ title:'Заявка отправлена', html:'<p>Сохраните номер — по нему проверяется статус и выдаётся приглашение:</p><pre class="diag-rules">' + esc(r.ticket) + '</pre><p class="hint">Кнопка «Проверить заявку» есть на экране входа.</p>', ok:'Копировать номер', cb:() => copyText(r.ticket, 'Номер заявки скопирован') }); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'request-check') openModal({ title:'Проверить заявку', html:'<input class="input" id="rqTicket" placeholder="Номер заявки REQ-XXXX-XXXX" autocapitalize="characters">', ok:'Проверить', cb:async () => { try { const r = await KvizAuth.pub('request-status', { ticket: byId('rqTicket').value }); const txt = r.status === 'pending' ? 'Заявка на рассмотрении. Ожидайте решения владельца.' : r.status === 'rejected' ? 'Заявка отклонена.' : 'Заявка одобрена! Ваш пригласительный код:'; const hasCode = r.status === 'approved' && r.inviteCode && !r.inviteUsed; openModal({ title:'Статус заявки', html:'<p>' + txt + '</p>' + (r.status === 'approved' && r.inviteCode ? '<pre class="diag-rules">' + esc(r.inviteCode) + '</pre><p class="hint">' + (r.inviteUsed ? 'Приглашение уже использовано.' : 'Введите этот код в форме «Активировать приглашение» на экране входа.') + '</p>' : ''), ok: hasCode ? 'Копировать код' : 'Закрыть', cb: hasCode ? () => copyText(r.inviteCode, 'Код скопирован') : null }); } catch(e){ toast('Заявка не найдена: проверьте номер', 'err'); } } });
 else if (a === 'request-approve') KvizAuth.call('request-decide', { id, decision: 'approve' }).then(r => { openModal({ title:'Заявка одобрена', html:'<p>Передайте заявителю пригласительный код (он также увидит его при проверке номера заявки):</p><pre class="diag-rules">' + esc(r.inviteCode) + '</pre>', ok:'Копировать', cb:() => copyText(r.inviteCode, 'Код скопирован') }); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
@@ -3680,6 +3728,7 @@ Confetti.init();
 NY.init();
 Media.init();
 initFirebase();
+subscribeServerPacks();
 BgMusic.init();
 loadCustomPacks();
 initFestive();
