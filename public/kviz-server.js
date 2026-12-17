@@ -184,6 +184,21 @@ window.KvizAuth = {
     if (!(token && tokenExp > Date.now())) return null;
     try { return JSON.parse(sessionStorage.getItem('kviz:srvAdmin') || 'null'); } catch(e){ return null; }
   },
+    call(opName, payload){
+    if (!(token && tokenExp > Date.now())) return Promise.reject(srvErr('PERMISSION_DENIED'));
+    return waitOpen(6000).then(() => request(opName, payload || {}));
+  },
+  async redeemInvite(code, login, name, password){
+    const lg = String(login || '').trim().toLowerCase(), p = String(password || '');
+    if (!lg || !p.trim()) throw srvErr('EMPTY');
+    if (!wsUrl) throw srvErr('NETWORK');
+    await waitOpen(6000);
+    const m = await request('invite-redeem', { code: String(code || '').trim(), login: lg, name: String(name || '').trim(), password: p });
+    token = m.token; tokenExp = m.expiresAt; saveToken();
+    try { sessionStorage.setItem('kviz:srvAdmin', JSON.stringify(m.admin || null)); } catch(e){}
+    await request('auth', { token });
+    return m;
+  },
   async login(login, password){
     const p = String(password || ''), lg = String(login || '').trim().toLowerCase();
     if (!lg || !p.trim()) throw srvErr('EMPTY');
@@ -198,7 +213,7 @@ window.KvizAuth = {
     token = m.token; tokenExp = m.expiresAt; saveToken();
     try { sessionStorage.setItem('kviz:srvAdmin', JSON.stringify(m.admin || null)); } catch(e){}
     await request('auth', { token });
-    return { demo: false, admin: m.admin };
+    return { demo: false, admin: m.admin, mustChange: !!m.mustChange };
   },
   logout(){
     token = ''; tokenExp = 0; demoHost = false; saveToken();
