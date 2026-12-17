@@ -308,6 +308,7 @@ function allowed(conn, op, parts, value){
   if (host){
     if (section === 'rooms' && op === 'set' && size > 2 * 1024 * 1024) return false;
     if (section === 'media' && op === 'set' && size > MAX_MSG - 1024) return false;
+    if (section === 'packs' && op === 'set' && size > 1024 * 1024) return false;
     return true;
   }
   if (op === 'get' || op === 'sub'){
