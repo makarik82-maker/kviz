@@ -2130,26 +2130,28 @@ Music.stop();
 render(true);
 }
 async function checkHostPass(){
-const inp = byId('hostPass'), err = byId('hostPassErr');
+const lin = byId('hostLogin'), inp = byId('hostPass'), err = byId('hostPassErr');
 if (!inp) return;
+const login = (lin ? lin.value : '').trim();
 const v = (inp.value || '').trim();
-if (!v) { err.textContent = 'Введите пароль ведущего.'; inp.focus(); return; }
+if (!login || !v) { err.textContent = !login ? 'Введите логин.' : 'Введите пароль.'; (lin && !login ? lin : inp).focus(); return; }
 const btn = document.querySelector('#hostLoginForm button[type="submit"]');
 if (btn) { btn.disabled = true; btn.textContent = 'Проверяем…'; }
 try {
-await KvizAuth.login(v);
+await KvizAuth.login(login, v);
 hostUnlocked = true;
 store.sset(K_HOK, '1');
 AudioFX.play('unlock');
 uiScreen = 'setup';
 render(true);
 Confetti.burst(innerWidth/2, innerHeight*.3, 60);
-toast('Доступ ведущего открыт', 'ok');
+toast('Доступ открыт: ' + (KvizAuth.me() ? KvizAuth.me().name : login), 'ok');
 } catch(e) {
 const code = String(e && e.code || e && e.message || e);
 err.textContent = /RATE/i.test(code) ? 'Слишком много попыток. Подождите 10 минут.'
 : /NETWORK|TIMEOUT/i.test(code) ? 'Сервер недоступен. Проверьте, что сервер запущен.'
-: 'Неверный пароль. Проверьте раскладку и регистр.';
+: /DISABLED/i.test(code) ? 'Аккаунт заблокирован владельцем.'
+: 'Неверный логин или пароль.';
 const card = document.querySelector('.lock-card');
 if (card) { card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); }
 AudioFX.play('wrong');
@@ -2853,7 +2855,8 @@ return '<div class="screen screen--narrow" style="max-width:470px">'
 + '<div class="lock-icon" aria-hidden="true">🔐</div>'
 + '<h2 class="lock-title">Раздел ведущего</h2>'
 + '<p class="hint" style="text-align:center;position:relative">Создание комнат и управление игрой защищены паролем. Введите пароль организатора, чтобы продолжить.</p>'
-+ '<div class="field" style="margin-top:1.3rem"><label class="field-label" for="hostPass">Пароль ведущего</label>'
++ '<div class="field" style="margin-top:1.3rem"><label class="field-label" for="hostLogin">Логин администратора</label><input class="input" id="hostLogin" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="owner" aria-label="Логин администратора"></div>'
++ '<div class="field"><label class="field-label" for="hostPass">Пароль</label>'
 + '<div class="pass-row"><input class="input pass-input" id="hostPass" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="••••••••" aria-describedby="hostPassErr">'
 + '<button class="eye-btn" type="button" data-action="toggle-pass" aria-label="Показать пароль" title="Показать пароль">👁</button></div></div>'
 + '<div class="err" id="hostPassErr" role="alert"></div>'
@@ -3201,7 +3204,7 @@ else if (role === 'player' && me) c.innerHTML = '<span class="chip">' + esc(me.e
 else if (uiScreen === 'editor' && editor.pack) c.innerHTML = '<span class="chip">✎ ' + esc(editor.pack.name) + '</span>';
 else if (uiScreen === 'packs') c.innerHTML = '<span class="chip">📚 Наборы вопросов</span>';
 else if (uiScreen === 'hostLogin') c.innerHTML = '<span class="chip chip--warn">🔐 Раздел ведущего</span>';
-else if (uiScreen === 'setup') c.innerHTML = '<span class="chip chip--ok">🔓 Ведущий</span>';
+else if (uiScreen === 'setup') c.innerHTML = '<span class="chip chip--ok">🔓 ' + esc(window.KvizAuth && KvizAuth.me() ? KvizAuth.me().name : 'Ведущий') + '</span>';
 else c.innerHTML = '';
 byId('exitBtn').hidden = role === 'none';
 byId('qrBtn').hidden = !(role === 'host' && room);
@@ -3213,8 +3216,9 @@ s.title = AudioFX.muted ? 'Включить звук' : 'Выключить ве
 /* ==================== MOUNT ==================== */
 function mountHostLogin(){
 Music.stop();
-const p = byId('hostPass');
-if (p) { p.value = ''; setTimeout(() => p.focus(), 60); }
+const l = byId('hostLogin'), p = byId('hostPass');
+if (p) p.value = '';
+if (l && !l.value) setTimeout(() => l.focus(), 60); else if (p) setTimeout(() => p.focus(), 60);
 }
 function mountSetup(){ const r = byId('botsRange'); if (r) r.value = setup.bots; Music.stop(); }
 function mountJoin(){ Music.stop(); const p = byId('pinInput'); if (p && p.value) byId('nameInput').focus(); else if (p) p.focus(); }
