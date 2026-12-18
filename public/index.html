@@ -1717,7 +1717,7 @@ store.set(K_SEED, '1');
 /* ==================== СОСТОЯНИЕ ==================== */
 let role='none', room=null, me=null, uiScreen='landing';
 let hostUnlocked = KvizAuth.isHost();
-const setup = {packId:'dmitrov', time:20, bots:3, limit:10, shuffle:true};
+const setup = {packId:'dmitrov', time:20, bots:3, limit:10, shuffle:true, auto:false, autoReveal:12, autoBoard:6};
 const joinState = {emoji:pick(EMO)};
 const lib = {search:'', sort:'name'};
 const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q', dirty:false, undo:[], focusAns:-1};
@@ -2283,7 +2283,7 @@ for (const q of qs) for (const r of [q.image, q.answerImage, q.audio]) if (r && 
 }
 const pin = await freshPin();
 room = {pin, packId:src.id, pack:{name:src.name, emoji:src.emoji, questions:qs, hasFinal:!!src.final}, timePerQ:setup.time, qDur:setup.time*1000,
-phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
+phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
 role = 'host'; me = null;
 store.sset(S_HOST, pin);
 hostSyncOk = false; hostSyncError = '';
@@ -2373,9 +2373,10 @@ if (p.answer) { p.score += p.answer.delta; p.streak = p.answer.correct ? p.strea
 else { p.streak = 0; p.lastCorrect = null; p.lastDelta = 0; }
 });
 room.phase = 'reveal'; earlyRevealAt = 0;
+if (room.auto) room.revealUntil = serverNow() + (Number(room.autoReveal) || 12) * 1000;
 save(); render();
 }
-function toBoard(){ room.phase = 'leaderboard'; save(); render(); }
+function toBoard(){ room.phase = 'leaderboard'; if (room.auto) room.boardUntil = serverNow() + (Number(room.autoBoard) || 6) * 1000; save(); render(); }
 function nextQ(){
 if (room.qIndex + 1 < packLen()) {
 room.qIndex++;
@@ -2427,15 +2428,16 @@ const now = serverNow();
 if (room.kicked.indexOf(a.pid) >= 0) return;
 if (a.type === 'join' || a.type === 'ping') {
 let p = room.players[a.pid];
+const cleanName = (String(a.name || '').trim() || 'Игрок').slice(0, 16);
 if (!p) {
-p = {id:a.pid, name:String(a.name||'Игрок').slice(0,16), emoji:EMO.indexOf(a.emoji) >= 0 ? a.emoji : '\u{1F3B2}', bot:false,
+p = {id:a.pid, name:(cleanName.length >= 3 ? cleanName : 'Игрок'), emoji:EMO.indexOf(a.emoji) >= 0 ? a.emoji : '\u{1F3B2}', bot:false,
 score:0, streak:0, answer:null, lastDelta:0, lastCorrect:null, lastSeen:now};
 room.players[a.pid] = p;
 save(); render();
 if (a.type === 'join') AudioFX.play('pop');
 } else {
 p.lastSeen = now;
-if (a.type === 'join') { p.name = String(a.name||p.name).slice(0,16); if (EMO.indexOf(a.emoji) >= 0) p.emoji = a.emoji; save(); render(); }
+if (a.type === 'join') { p.name = cleanName.length >= 3 ? cleanName : p.name; if (EMO.indexOf(a.emoji) >= 0) p.emoji = a.emoji; save(); render(); }
 }
 } else if (a.type === 'answer') receiveAnswer(a.pid, a.choice);
 else if (a.type === 'leave' && room.players[a.pid]) { delete room.players[a.pid]; save(); render(); }
@@ -2448,6 +2450,8 @@ const act = playersArr().filter(p => p.bot || now - p.lastSeen < 15000);
 if (act.length && act.every(p => p.answer) && !earlyRevealAt) earlyRevealAt = now + 650;
 if (now >= room.questionEndsAt || (earlyRevealAt && now >= earlyRevealAt)) toReveal();
 }
+if (room.phase === 'reveal' && room.auto && room.revealUntil && now >= room.revealUntil) afterReveal();
+else if (room.phase === 'leaderboard' && room.auto && room.boardUntil && now >= room.boardUntil) { if (room.qIndex + 1 >= packLen()) toFinal(); else nextQ(); }  
 if (room.phase === 'lobby' && now - lastPrune > 2000) {
 lastPrune = now;
 let ch = false;
@@ -2463,6 +2467,8 @@ const rem = room.questionEndsAt - now;
 earlyRevealAt = 0;
 if (rem <= 0) toReveal();
 else scheduleBots(rem);
+if (room.auto && room.phase === 'reveal' && !room.revealUntil) room.revealUntil = now + (Number(room.autoReveal) || 12) * 1000;
+if (room.auto && room.phase === 'leaderboard' && !room.boardUntil) room.boardUntil = now + (Number(room.autoBoard) || 6) * 1000;
 }
 }
 /* ==================== ИГРОК ==================== */
@@ -2473,7 +2479,7 @@ const name = (byId('nameInput').value || '').trim();
 const err = byId('joinErr'), card = byId('joinCard');
 const fail = m => { err.textContent = m; card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); AudioFX.play('wrong'); joiningBusy = false; };
 if (!/^\d{5}$/.test(pin)) return fail('Введите PIN из 5 цифр.');
-if (!name) return fail('Придумайте никнейм.');
+if (name.length < 3) return fail('Никнейм: минимум 3 символа.');
 joiningBusy = true;
 err.textContent = 'Ищем комнату…';
 const r = await fetchRoom(pin);
@@ -2791,9 +2797,7 @@ syncFactStat();
 function updatePreview(){ const b = byId('previewBox'); if (b) { b.innerHTML = previewHTML(); hydrateMedia(b); } }
 /* ==================== HTML-ХЕЛПЕРЫ ==================== */
 function netStatusHTML(){
-return netMode === 'firebase'
-? '<span class="chip chip--ok">🌐 Онлайн-режим · свой сервер</span>'
-: '<span class="chip chip--warn">💻 Локальный режим</span>';
+return '<button class="chip chip--pin" type="button" data-action="diag">🩺 Диагностика</button>';
 }
 function packRadioHTML(p){
 const m = packMediaCount(p);
@@ -3023,6 +3027,9 @@ return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--
 + '<div class="field"><span class="field-label">Время на вопрос по умолчанию</span><div class="seg">' + timeBtns + '</div></div>'
 + '<div class="field"><span class="field-label">Вопросов в раунде</span><div class="seg">' + limitBtns + '</div></div>'
 + '<div class="field"><label class="switch-row"><input type="checkbox" id="shuffleChk" ' + (setup.shuffle ? 'checked' : '') + '><span class="switch"></span><span>Перемешивать вопросы</span></label></div>'
++ '<div class="field"><label class="switch-row"><input type="checkbox" id="autoChk" ' + (setup.auto ? 'checked' : '') + '><span class="switch"></span><span>🤖 Авторежим: вопросы переключаются сами</span></label>'
++ '<div class="hint" style="margin:.55rem 0 .4rem">Пауза на экране ответа (чтение факта):</div><div class="seg">' + [8,12,20].map(t => segBtnHTML(t, t + ' с', t === setup.autoReveal, 'set-autoreveal', 't')).join('') + '</div>'
++ '<div class="hint" style="margin:.55rem 0 .4rem">Пауза на таблице лидеров:</div><div class="seg">' + [5,8,12].map(t => segBtnHTML(t, t + ' с', t === setup.autoBoard, 'set-autoboard', 't')).join('') + '</div></div>'
 + '<div class="field"><span class="field-label">🤖 Боты-игроки</span><div class="range-row"><input type="range" id="botsRange" min="0" max="8" step="1" value="' + setup.bots + '" aria-label="Количество ботов"><span class="range-val" id="botsVal">' + setup.bots + '</span></div><p class="hint" style="margin-top:.5rem">Боты отвечают сами — удобно проверить набор перед игрой.</p></div>'
 + '<div class="net-row" style="justify-content:flex-start;margin-top:0">' + netStatusHTML() + '</div>'
 + '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button><button class="btn btn--primary btn--big" type="submit">Создать комнату 🎤</button></div>'
@@ -3107,7 +3114,7 @@ const fromQr = /^\d{5}$/.test(up) ? '<div class="net-row" style="margin:0 0 1rem
 return '<div class="screen screen--narrow">' + fromQr
 + '<form id="joinForm" class="card join-card in" style="--i:0" autocomplete="off"><h2 class="join-title">Войти в игру 🎮</h2>'
 + '<div class="field"><label class="field-label" for="pinInput">PIN комнаты</label><input class="pin-input" id="pinInput" inputmode="numeric" maxlength="5" placeholder="•••••" value="' + esc(lp) + '"></div>'
-+ '<div class="field"><label class="field-label" for="nameInput">Ваш никнейм</label><input class="input" id="nameInput" maxlength="16" placeholder="Например, Молния" value="' + esc(ln) + '"></div>'
++ '<div class="field"><label class="field-label" for="nameInput">Ваш никнейм</label><input class="input" id="nameInput" maxlength="16" placeholder="Например, Молния" value="' + esc(ln) + '"><p class="hint" style="margin-top:.4rem">Минимум 3 символа — так вас легче узнать в таблице лидеров.</p></div>'
 + '<div class="field"><span class="field-label">Аватар</span><div class="emoji-row">' + emojis + '</div></div>'
 + '<div class="err" id="joinErr"></div>'
 + '<div class="form-actions" id="joinCard"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button><button class="btn btn--primary btn--big" type="submit">Войти ⚡</button></div></form>'
@@ -3132,7 +3139,7 @@ const facts = room.pack.questions.filter(hasFact).length;
 const mediaChips = (m.img ? '<span class="chip">🖼 ' + m.img + '</span>' : '') + (m.ans ? '<span class="chip">✅ ' + m.ans + '</span>' : '') + (m.aud ? '<span class="chip">🎵 ' + m.aud + '</span>' : '')
 + '<span class="chip">💡 ' + facts + ' фактов</span>';
 return '<div class="screen"><div class="card pin-card in" style="--i:0">'
-+ '<div class="pin-main"><span class="chip ' + (fb ? 'chip--ok' : 'chip--warn') + '" id="roomNetChip">' + (fb ? '🌐 Онлайн-комната' : '💻 Локальная комната') + ' · раунд ' + room.round + '</span>'
++ '<div class="pin-main"><span class="chip chip--ok" id="roomNetChip">🎮 Комната · раунд ' + room.round + '</span>'
 + '<div class="pin">' + room.pin + '</div>'
 + '<div class="pin-actions"><button class="btn btn--ghost" type="button" data-action="copy-pin">⧉ Скопировать PIN</button><button class="btn btn--ghost" type="button" data-action="copy-invite">🔗 Ссылка-приглашение</button></div><p class="hint">' + hint + '</p></div>'
 + '<div class="pin-qr"><button class="qr-box" type="button" data-action="qr-big" title="Открыть крупный QR-код" aria-label="Открыть крупный QR-код">' + qr + '</button>'
@@ -3170,13 +3177,13 @@ const nextLabel = showBoard
 return '<div class="screen"><div class="qtop in" style="--i:0"><div class="qmeta"><span class="chip chip--vio">Вопрос ' + (room.qIndex+1) + ' / ' + packLen() + '</span><span class="chip">' + esc(q.cat || 'Викторина') + '</span></div></div>'
 + '<h2 class="qtext in" style="--i:1">' + esc(q.q) + '</h2>' + aImgHTML(q,2)
 + '<div class="reveal-banner in" style="--i:3">✅ Правильный ответ: <b>' + esc(q.options[q.correct]) + '</b></div><div class="opts in" style="--i:4">' + opts + '</div>' + factHTML(q,5)
-+ '<div class="center-cta in" style="--i:6"><button class="btn btn--primary btn--big" type="button" data-action="to-board">' + nextLabel + '</button></div></div>';
++ '<div class="center-cta in" style="--i:6;flex-direction:column;gap:.6rem"><span class="chip" id="autoChipR" ' + (room.auto ? '' : 'hidden') + '></span><button class="btn btn--primary btn--big" type="button" data-action="to-board">' + nextLabel + '</button></div></div>';
 }
 function tplBoard(isHost){
 const s = sortedPlayers(), last = room.qIndex + 1 >= packLen();
 const rows = s.map((p,i) => boardRowHTML(p,i,isHost)).join('');
 const foot = isHost
-? '<div class="center-cta"><button class="btn btn--primary btn--big" type="button" data-action="next-q">' + (last ? 'Показать финал 🏆' : 'Следующий вопрос →') + '</button></div>'
+? '<div class="center-cta" style="flex-direction:column;gap:.6rem"><span class="chip" id="autoChipB" ' + (room.auto ? '' : 'hidden') + '></span><button class="btn btn--primary btn--big" type="button" data-action="next-q">' + (last ? 'Показать финал 🏆' : 'Следующий вопрос →') + '</button></div>'
 : '<div class="center-cta" style="flex-direction:column;align-items:center;gap:.6rem"><span class="chip chip--vio">Ваше место: #' + myPlace() + '</span><span class="hint">Ждём ведущего…</span></div>';
 return '<div class="screen screen--narrow" style="max-width:680px"><h2 class="screen-title in" style="--i:0">Таблица лидеров 🏆</h2><p class="screen-sub in" style="--i:0">После вопроса ' + (room.qIndex+1) + ' из ' + packLen() + '</p><div class="board">' + rows + '</div>' + foot + '</div>';
 }
@@ -3317,7 +3324,7 @@ const chip = byId('roomNetChip');
 if (chip) {
 const ok = netMode !== 'firebase' || (hostSyncOk && fbConnected);
 chip.className = 'chip ' + (ok ? 'chip--ok' : 'chip--warn');
-chip.textContent = (netMode === 'firebase' ? (ok ? '🌐 Онлайн-комната' : '⚠ Сервер недоступен') : '💻 Локальная комната') + ' · раунд ' + room.round;
+chip.textContent = (ok ? '🎮 Комната активна' : '⚠ Нет синхронизации') + ' · раунд ' + room.round;
 }
 const sw = byId('syncWarn');
 if (sw) {
@@ -3440,6 +3447,10 @@ if (ring) { ring.style.strokeDashoffset = (326.73 * (1 - rem / dur)).toFixed(1);
 if (num) { num.textContent = sec; num.style.color = sec <= 5 ? '#E30613' : ''; }
 if (wrap) wrap.classList.toggle('low', sec <= 5);
 if (sec !== lastTickSec) { lastTickSec = sec; if (sec <= 5 && sec >= 1) AudioFX.play('tick'); }
+const acR = byId('autoChipR');
+if (acR && room.auto && room.phase === 'reveal' && room.revealUntil) acR.textContent = '⏭ Следующий вопрос через ' + Math.max(0, Math.ceil((room.revealUntil - now) / 1000)) + ' с';
+const acB = byId('autoChipB');
+if (acB && room.auto && room.phase === 'leaderboard' && room.boardUntil) acB.textContent = '⏭ Дальше через ' + Math.max(0, Math.ceil((room.boardUntil - now) / 1000)) + ' с';
 }
 }
 let lastFrame = performance.now();
@@ -3609,6 +3620,8 @@ else if (a === 'back-packs') { saveEditor(true); uiScreen = 'packs'; Music.stop(
 else if (a === 'back-home') { if (uiScreen === 'editor') saveEditor(true); uiScreen = 'landing'; Music.stop(); render(true); }
 else if (a === 'set-time') { setup.time = Number(btn.dataset.t); btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn)); }
 else if (a === 'set-limit') { setup.limit = Number(btn.dataset.l); btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn)); }
+else if (a === 'set-autoreveal') { setup.autoReveal = Number(btn.dataset.t); btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn)); }
+else if (a === 'set-autoboard') { setup.autoBoard = Number(btn.dataset.t); btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn)); }
 else if (a === 'pick-file') byId('packFile').click();
 else if (a === 'new-pack') newPack();
 else if (a === 'edit-pack') openEditor(id, 0);
@@ -3704,6 +3717,7 @@ document.addEventListener('change', e => {
 const t = e.target;
 if (t.name === 'pack') { setup.packId = t.value; render(true); }
 else if (t.id === 'shuffleChk') setup.shuffle = t.checked;
+else if (t.id === 'autoChk') setup.auto = t.checked;
 else if (t.id === 'packFile') { handleFiles(t.files); t.value = ''; }
 else if (t.id === 'mediaFile') { const f = t.files && t.files[0]; t.value = ''; handleMediaFile(f); }
 else if (t.id === 'bgmFile') { BgMusic.addFiles(t.files); t.value = ''; }
