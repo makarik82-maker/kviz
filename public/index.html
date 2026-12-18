@@ -2928,8 +2928,9 @@ return '<div class="fact-card in" style="--i:' + i + '"><span class="fact-ico" a
 }
 /* ==================== ШАБЛОНЫ ==================== */
 /* ==================== ПАНЕЛЬ ВЛАДЕЛЬЦА ==================== */
-const adminUI = { tab:'admins', admins:[], invites:[], requests:[], lines:[] };
+cconst adminUI = { tab:'admins', admins:[], invites:[], requests:[], games:[], lines:[] };
 function fmtDate(ts){ return ts ? new Date(ts).toLocaleString('ru-RU', {day:'2-digit', month:'2-digit', year:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—'; }
+function fmtDur(s){ if (s == null) return '—'; s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ' мин ' + (s % 60) + ' с'; }
 function tplAdminPanel(){
 const me = (window.KvizAuth && KvizAuth.me()) || {};
 let body = '';
@@ -2956,12 +2957,27 @@ body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button
 ? '<div class="pcard-actions"><button class="btn btn--primary btn--sm" type="button" data-action="request-approve" data-id="' + esc(rq.id) + '">✅ Одобрить</button><button class="btn btn--danger btn--sm" type="button" data-action="request-reject" data-id="' + esc(rq.id) + '">⛔ Отклонить</button></div>'
 : (rq.inviteCode ? '<p class="hint">Приглашение: <b>' + esc(rq.inviteCode) + '</b>' + (rq.inviteUsed ? ' — использовано' : ' — ещё не активировано') + '</p>' : ''))
 + '</div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">📨</div>Заявок нет</div>') + '</div>';
+} else if (adminUI.tab === 'games'){
+const G = adminUI.games;
+const totPl = G.reduce((s,g) => s + (g.players || 0), 0);
+const totHum = G.reduce((s,g) => s + (g.humans || 0), 0);
+const totQ = G.reduce((s,g) => s + (g.questions || 0), 0);
+const week = G.filter(g => g.closedAt && Date.now() - g.closedAt < 7 * 864e5).length;
+const avgD = G.length ? Math.round(G.reduce((s,g) => s + (g.durationSec || 0), 0) / G.length) : 0;
+body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div>'
++ '<div class="set-chips"><span class="chip chip--ok">🎮 Игр: ' + G.length + '</span><span class="chip">👥 Игроков: ' + totPl + ' (людей ' + totHum + ')</span><span class="chip">❓ Вопросов сыграно: ' + totQ + '</span><span class="chip">⏱ Средняя игра: ' + fmtDur(avgD) + '</span><span class="chip chip--vio">За 7 дней: ' + week + '</span></div>'
++ '<div class="pack-grid">' + (G.length ? G.slice(0, 100).map(g =>
+'<div class="card pcard"><div class="pcard-head"><div class="pcard-emoji">🎮</div><div style="min-width:0"><div class="pcard-title">PIN ' + esc(g.pin) + ' · ' + esc(g.pack) + '</div><div class="pcard-meta"><span>' + fmtDate(g.closedAt) + '</span><span class="badge ' + (g.mode === 'guest' ? 'badge--warn' : 'badge--vio') + '">' + (g.mode === 'guest' ? 'гость' : 'админ') + ': ' + esc(g.owner) + '</span>' + (g.auto ? '<span class="badge badge--ok">🤖 авто</span>' : '') + '</div></div></div>'
++ '<div class="pcard-meta"><span>👥 ' + (g.players || 0) + ' (людей ' + (g.humans || 0) + ', ботов ' + (g.bots || 0) + ')</span><span>❓ ' + (g.questions || 0) + ' вопр.</span><span>⏱ ' + fmtDur(g.durationSec) + '</span></div>'
++ (g.podium && g.podium.length ? '<p class="hint">🥇 ' + esc(g.podium[0].name) + ' (' + g.podium[0].score + ')' + (g.podium[1] ? ' · 🥈 ' + esc(g.podium[1].name) + ' (' + g.podium[1].score + ')' : '') + (g.podium[2] ? ' · 🥉 ' + esc(g.podium[2].name) + ' (' + g.podium[2].score + ')' : '') + '</p>' : '')
++ '</div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">📊</div>Игр пока не было — история появится после первой закрытой комнаты</div>') + '</div>'
++ (G.length > 100 ? '<p class="hint" style="margin-top:.6rem">Показаны последние 100 игр из ' + G.length + '. Полная история (до 500 игр) хранится на сервере в data/games.json.</p>' : '');
 } else {
 body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div><pre class="diag-rules" style="max-height:52vh;overflow:auto">' + (adminUI.lines.length ? adminUI.lines.map(esc).join('\n') : 'Журнал пуст') + '</pre>';
 }
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Панель администратора 🛡</h2><p class="screen-sub in" style="--i:0">Вы вошли как ' + esc(me.name || '') + ' (' + esc(me.login || '') + ')</p>'
 + '<div class="net-row in" style="--i:0"><span class="chip ' + (KVIZ_OPEN ? 'chip--ok' : 'chip--warn') + '">Режим сайта: ' + (KVIZ_OPEN ? '🌍 открыт' : '🔒 закрыт') + '</span><button class="btn btn--ghost btn--sm" type="button" data-action="mode-toggle">' + (KVIZ_OPEN ? 'Закрыть для гостей' : 'Открыть для гостей') + '</button></div>'
-+ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
++ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
 + body + '</div>';
 }
 function mountAdminPanel(){ Music.stop(); }
@@ -2970,6 +2986,7 @@ try {
 if (adminUI.tab === 'admins') adminUI.admins = (await KvizAuth.call('admin-list')).admins || [];
 else if (adminUI.tab === 'invites') adminUI.invites = (await KvizAuth.call('invite-list')).invites || [];
 else if (adminUI.tab === 'requests') adminUI.requests = (await KvizAuth.call('request-list')).requests || [];
+else if (adminUI.tab === 'games') adminUI.games = (await KvizAuth.call('games-list')).games || [];
 else adminUI.lines = (await KvizAuth.call('audit-read')).lines || [];
 } catch(e){ toast(fbErrText(e), 'err'); }
 render(true);
