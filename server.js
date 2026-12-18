@@ -24,6 +24,7 @@ const AUDIT_FILE = path.join(DATA_DIR, 'audit.log');
 const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
 const REQUESTS_FILE = path.join(DATA_DIR, 'requests.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const GAMES_FILE = path.join(DATA_DIR, 'games.json');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
 const ROOM_GRACE = 120 * 1000;
@@ -199,6 +200,41 @@ function requestAllowed(ip){
   if (a.n >= 5) return false;
   a.n++;
   return true;
+}
+/* ---------- История игр ---------- */
+let games = [];
+const roomMeta = new Map();
+function loadGames(){
+  try { const a = JSON.parse(fs.readFileSync(GAMES_FILE, 'utf8')); games = Array.isArray(a) ? a : []; }
+  catch(e){ games = []; }
+}
+function saveGames(){ fs.writeFileSync(GAMES_FILE, JSON.stringify(games)); }
+function recordGame(pin, closedAt){
+  const st = getVal(['kviz', 'rooms', pin, 'state']);
+  const meta = roomMeta.get(pin) || {};
+  roomMeta.delete(pin);
+  if (!st) return;
+  const players = st.players || {};
+  const ids = Object.keys(players);
+  const bots = ids.filter(id => players[id] && players[id].bot).length;
+  const sorted = ids.map(id => players[id]).sort((a, b) => (b.score || 0) - (a.score || 0));
+  games.push({
+    id: 'g' + nid(), pin: String(pin),
+    pack: (st.pack && st.pack.name) || '—',
+    owner: meta.owner || '—', mode: meta.guest ? 'guest' : 'admin',
+    auto: !!st.auto,
+    players: meta.maxPlayers || ids.length,
+    humans: meta.maxHumans || Math.max(0, ids.length - bots),
+    bots,
+    questions: (Number(st.qIndex) || 0) + 1,
+    round: st.round || 1,
+    startedAt: st.createdAt || null, closedAt,
+    durationSec: st.createdAt ? Math.max(0, Math.round((closedAt - st.createdAt) / 1000)) : null,
+    podium: sorted.slice(0, 3).map(p => ({ name: p.name, score: p.score || 0, emoji: p.emoji || '' }))
+  });
+  if (games.length > 500) games.splice(0, games.length - 500);
+  saveGames();
+  audit('game_recorded', '-', meta.owner || '-', 'pin=' + pin);
 }
 /* ---------- Режим сайта и гостевой доступ ---------- */
 let siteConfig = { accessMode: 'closed', changedBy: 'init', changedAt: Date.now() };
@@ -543,6 +579,10 @@ async function handleOp(conn, m){
     saveRequests();
     return { inviteCode: rec.inviteCode };
   }
+  if (op === 'games-list'){
+    if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
+    return { games: games.slice().sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0)) };
+  }
     if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
   if (op === 'login-guest'){
     if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
@@ -615,6 +655,13 @@ async function handleOp(conn, m){
       }
       if (!rooms.has(pin) && rooms.size >= MAX_ROOMS) throw srvErr('SERVER_BUSY');
       rooms.set(pin, Date.now());
+      const meta = roomMeta.get(pin) || { maxPlayers: 0, maxHumans: 0 };
+      const ppl = (m.value && m.value.players) ? Object.keys(m.value.players) : [];
+      const hum = ppl.filter(id => !(m.value.players[id] && m.value.players[id].bot)).length;
+      meta.maxPlayers = Math.max(meta.maxPlayers, ppl.length);
+      meta.maxHumans = Math.max(meta.maxHumans, hum);
+      if (!meta.owner){ const ad = activeAdmin(conn); meta.owner = ad ? ad.login : 'guest:' + (conn.guestId || '?'); meta.guest = !ad; }
+      roomMeta.set(pin, meta);
     }
     setVal(parts, m.value);
     if (parts[1] === 'media' && parts.length === 3){
@@ -646,7 +693,7 @@ async function handleOp(conn, m){
   if (op === 'remove'){
     if (!allowed(conn, 'remove', parts)) throw srvErr('PERMISSION_DENIED');
     removeVal(parts);
-    if (parts[1] === 'rooms' && parts.length === 3){ rooms.delete(parts[2]); guestRooms.delete(parts[2]); }
+    if (parts[1] === 'rooms' && parts.length === 3){ recordGame(parts[2], Date.now()); rooms.delete(parts[2]); guestRooms.delete(parts[2]); }
     if (parts[1] === 'media' && parts.length === 3){ mediaTs.delete(parts[2]); fs.unlink(mediaFile(parts[2]), () => {}); }
     if (parts[1] === 'bgm') persistBgm();
     notify(parts);
@@ -729,6 +776,7 @@ setInterval(() => {
   for (const [pin, t] of rooms){
     if (now - t > ROOM_GRACE){
       rooms.delete(pin);
+      recordGame(pin, now);
       const parts = ['kviz', 'rooms', pin];
       removeVal(parts);
       notify(parts);
@@ -763,6 +811,7 @@ initAdmins();
 loadInvites();
 loadRequests();
 loadConfig();
+loadGames();
 cliAdmins();
 httpServer.listen(PORT, () => {
   console.log('Квиз-сервер запущен: http://localhost:' + PORT);
