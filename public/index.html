@@ -2928,7 +2928,7 @@ return '<div class="fact-card in" style="--i:' + i + '"><span class="fact-ico" a
 }
 /* ==================== ШАБЛОНЫ ==================== */
 /* ==================== ПАНЕЛЬ ВЛАДЕЛЬЦА ==================== */
-cconst adminUI = { tab:'admins', admins:[], invites:[], requests:[], games:[], lines:[] };
+const adminUI = { tab:'admins', admins:[], invites:[], requests:[], games:[], lines:[] };
 function fmtDate(ts){ return ts ? new Date(ts).toLocaleString('ru-RU', {day:'2-digit', month:'2-digit', year:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—'; }
 function fmtDur(s){ if (s == null) return '—'; s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ' мин ' + (s % 60) + ' с'; }
 function tplAdminPanel(){
@@ -3551,6 +3551,43 @@ try { const ta = document.createElement('textarea'); ta.value = text; document.b
 catch(err){ toast(text, 'info'); }
 }
 }
+function diagLine(ok, text){
+const log = byId('diagLog');
+if (!log) return;
+const d = document.createElement('div');
+d.className = 'diag-line ' + (ok ? 'ok' : 'err');
+d.textContent = (ok ? '✓ ' : '✕ ') + text;
+log.appendChild(d);
+log.scrollTop = log.scrollHeight;
+}
+async function runDiag(){
+const log = byId('diagLog');
+if (log) log.innerHTML = '';
+diagLine(true, 'Сборка: ' + BUILD);
+const allQ = allPacks().reduce((s,p) => s + packTotal(p), 0);
+diagLine(true, 'Наборов: ' + allPacks().length + ' · вопросов: ' + allQ);
+diagLine(netMode === 'firebase', netMode === 'firebase' ? 'Транспорт: свой сервер (WebSocket-адаптер)' : 'Транспорт: локальный (сервер не подключён)');
+if (netMode !== 'firebase') { diagLine(false, 'Нет конфигурации сервера: страница открыта в демо-режиме.'); return; }
+const conn = await waitConnected(9000);
+diagLine(conn, conn ? 'WebSocket-соединение установлено' : 'Нет соединения: проверьте, что server.js запущен, а nginx проксирует /ws');
+if (!conn) return;
+diagLine(true, 'Смещение часов сервера: ' + Math.round(fbTimeOffset) + ' мс — таймеры считаются по серверному времени');
+const ref = fbDb.ref('kviz/diag/' + uid());
+try { await withTimeout(ref.set({t: Date.now()}), 9000); diagLine(true, 'Запись на сервер работает'); }
+catch(e){ diagLine(false, fbErrText(e)); return; }
+try { const s = await withTimeout(ref.get(), 9000); diagLine(s.exists(), s.exists() ? 'Чтение с сервера работает' : 'Чтение не вернуло данные'); }
+catch(e){ diagLine(false, fbErrText(e)); return; }
+try { await withTimeout(ref.remove(), 9000); diagLine(true, 'Сервер полностью доступен — комнаты должны работать'); }
+catch(e){ diagLine(false, fbErrText(e)); }
+}
+function openDiagModal(){
+const html = '<p class="hint">Сборка: ' + BUILD + ' · транспорт: свой сервер</p>'
++ '<div class="diag-log" id="diagLog"></div>'
++ '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:.4rem"><button class="btn btn--primary btn--sm" type="button" data-action="run-diag">▶ Проверить подключение</button></div>'
++ '<p class="hint">Проверка пишет служебную запись kviz/diag на сервер и сразу удаляет её — так видны права доступа и связь.</p>';
+openModal({title:'Диагностика сервера', wide:true, html:html, ok:'Готово', cancel:'Закрыть'});
+setTimeout(runDiag, 150);
+}
 function askMediaUrl(slot){
 const q = eq(), cur = q[slot] && q[slot].src ? q[slot].src : '';
 const html = '<p>Вставьте прямой URL ' + (slot === 'audio' ? 'аудиофайла MP3' : 'изображения') + ' (https://…). Файл будет подгружаться у всех игроков.</p><input class="input" id="urlInput" value="' + esc(cur) + '" placeholder="https://example.com/' + (slot === 'audio' ? 'track.mp3' : 'photo.jpg') + '">';
@@ -3685,6 +3722,8 @@ else if (a === 'media-pick') { pendingMedia = {slot}; const inp = byId('mediaFil
 else if (a === 'media-url') askMediaUrl(slot);
 else if (a === 'media-clear') { pushUndo(); eq()[slot] = null; if (slot === 'audio') Music.stop(); saveEditor(true); render(true); toast('Медиа убрано', 'info'); }
 else if (a === 'music-toggle') Music.toggle();
+else if (a === 'diag') openDiagModal();
+else if (a === 'run-diag') runDiag();
 else if (a === 'qr-big') openQrModal();
 else if (a === 'qr-download') downloadQrPng();
 else if (a === 'copy-pin') copyText(room.pin, 'PIN скопирован: ' + room.pin);
