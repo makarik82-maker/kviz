@@ -28,6 +28,7 @@ const GAMES_FILE = path.join(DATA_DIR, 'games.json');
 const PACKS_FILE = path.join(DATA_DIR, 'packs.json');
 const SECTIONS_FILE = path.join(DATA_DIR, 'sections.json');
 const PACKS_SEED_FILE = path.join(DATA_DIR, 'packs-seed.json');
+const SUBMISSIONS_FILE = path.join(DATA_DIR, 'submissions.json');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
 const ROOM_GRACE = 120 * 1000;
@@ -283,6 +284,87 @@ function seedPacksAndSections(){
     });
     persistPacks();
   } catch(e){}
+}
+/* ---------- Заявки на наборы (модерация) ---------- */
+let submissions = [];
+const subMediaIdRe = /^sm[a-f0-9]{8}$/;
+function subMediaIds(p){
+  const ids = [];
+  const qs = (p && Array.isArray(p.questions) ? p.questions : []).concat(p && p.final ? [p.final] : []);
+  qs.forEach(q => ['image','answerImage','audio'].forEach(k => { const r = q && q[k]; if (r && r.id && subMediaIdRe.test(r.id)) ids.push(r.id); }));
+  return ids;
+}
+function loadSubmissions(){
+  try { const a = JSON.parse(fs.readFileSync(SUBMISSIONS_FILE, 'utf8')); submissions = Array.isArray(a) ? a : []; }
+  catch(e){ submissions = []; }
+  submissions.forEach(s => subMediaIds(s.pack).forEach(id => mediaOwner.set(id, s.status === 'approved' ? 'a' : s.status === 'rejected' ? 'sr' : 's')));
+}
+function saveSubmissions(){ fs.writeFileSync(SUBMISSIONS_FILE, JSON.stringify(submissions)); }
+const SUB_MIN_Q = 5, SUB_MAX_Q = 60, SUB_MAX_PENDING = 5, SUB_PER_HOUR = 3;
+const SUB_MEDIA_FILES = 10, SUB_MEDIA_BYTES = 20 * 1024 * 1024, SUB_FILE_MAX = 6 * 1024 * 1024;
+const subAttempts = new Map();
+const subMediaQuota = new Map();
+function subAllowed(ip){
+  const now = Date.now();
+  const a = subAttempts.get(ip);
+  if (!a || now > a.until){ subAttempts.set(ip, { n: 1, until: now + 3600000 }); return true; }
+  if (a.n >= SUB_PER_HOUR) return false;
+  a.n++; return true;
+}
+function subMediaAllowed(ip, size){
+  const now = Date.now();
+  let a = subMediaQuota.get(ip);
+  if (!a || now > a.until){ a = { files: 0, bytes: 0, until: now + 3600000 }; subMediaQuota.set(ip, a); }
+  if (a.files >= SUB_MEDIA_FILES || a.bytes + size > SUB_MEDIA_BYTES) return false;
+  a.files++; a.bytes += size; return true;
+}
+function subSection(id){
+  const s = getVal(['kviz','sections']) || {};
+  return s && s[id] ? id : 'mix';
+}
+function subCleanQuestion(q){
+  const opts = (Array.isArray(q.options) ? q.options : []).map(o => String(o == null ? '' : o).trim().slice(0,120)).filter(Boolean);
+  let correct = Number(q.correct);
+  if (!Number.isInteger(correct) || correct < 0 || correct >= opts.length) correct = -1;
+  const media = k => {
+    const r = q[k];
+    if (!r) return null;
+    if (r.id && subMediaIdRe.test(r.id)) return { id: r.id, name: String(r.name||'файл').slice(0,60), mime: String(r.mime||'').slice(0,40), size: Number(r.size)||0 };
+    const src = String(r.src || '');
+    if (/^https?:\/\//i.test(src)) return { src: src.slice(0,500), name: String(r.name||'по ссылке').slice(0,60) };
+    if (/^data:image\/svg\+xml/i.test(src) && src.length < 20000) return { src, name: String(r.name||'svg').slice(0,60) };
+    return null;
+  };
+  return { q: String(q.q||'').trim().slice(0,300), options: opts, correct,
+    cat: String(q.cat||'').trim().slice(0,28) || 'Викторина',
+    fact: String(q.fact||'').trim().slice(0,500),
+    image: media('image'), answerImage: media('answerImage'), audio: media('audio'),
+    time: Math.max(0, Math.min(180, Number(q.time)||0)) };
+}
+function subCleanPack(p){
+  const qs = (Array.isArray(p.questions) ? p.questions : []).slice(0, SUB_MAX_Q).map(subCleanQuestion);
+  const fin = p.final && typeof p.final === 'object' ? subCleanQuestion(p.final) : null;
+  if (fin && !fin.cat) fin.cat = 'Финал';
+  return { name: String(p.name||'').trim().slice(0,48), emoji: String(p.emoji||'📄').slice(0,4), questions: qs, final: fin };
+}
+function subValidate(p){
+  if (!p.name || p.name.length < 3) return 'name';
+  if (p.questions.length < SUB_MIN_Q || p.questions.length > SUB_MAX_Q) return 'count';
+  const all = p.final ? p.questions.concat([p.final]) : p.questions;
+  for (let i = 0; i < all.length; i++){
+    const q = all[i];
+    if (!q.q || q.options.length < 2 || q.correct < 0) return 'question';
+  }
+  if (subMediaIds(p).length > SUB_MEDIA_FILES) return 'media';
+  return '';
+}
+function subView(s, withPack){
+  const v = { id: s.id, ticket: s.ticket, name: s.name, section: s.section, authorName: s.authorName, contact: s.contact,
+    status: s.status, note: s.note || '', createdAt: s.createdAt, updatedAt: s.updatedAt, reviewedBy: s.reviewedBy || null,
+    reviewedAt: s.reviewedAt || null, packId: s.packId || null, version: s.version || 0,
+    questions: s.pack && s.pack.questions ? s.pack.questions.length : 0 };
+  if (withPack) v.pack = s.pack;
+  return v;
 }
 /* ---------- Режим сайта и гостевой доступ ---------- */
 let siteConfig = { accessMode: 'closed', changedBy: 'init', changedAt: Date.now() };
@@ -635,6 +717,85 @@ async function handleOp(conn, m){
     if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
     return { games: games.slice().sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0)) };
   }
+  if (op === 'submit-media'){
+    const data = String(m.data || '');
+    if (!data.startsWith('data:')) throw srvErr('BAD_MEDIA');
+    if (data.length > SUB_FILE_MAX) throw srvErr('MEDIA_TOO_BIG');
+    if (!subMediaAllowed(conn.ip, data.length)) throw srvErr('MEDIA_QUOTA');
+    const id = 'sm' + nid();
+    const rec = { id, data, mime: String(m.mime||'').slice(0,40), name: String(m.name||'файл').slice(0,60), size: Number(m.size) || data.length, ts: Date.now() };
+    setVal(['kviz','media',id], rec);
+    mediaOwner.set(id, 's');
+    persistMedia(id, rec);
+    return { id };
+  }
+  if (op === 'pack-submit'){
+    if (!subAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
+    const pack = subCleanPack(m.pack || {});
+    if (subValidate(pack)) throw srvErr('BAD_PACK');
+    const ticket = String(m.ticket || '').trim().toUpperCase();
+    let rec = null;
+    if (ticket){
+      rec = submissions.find(x => x.ticket === ticket);
+      if (!rec) throw srvErr('NOT_FOUND');
+      if (rec.status === 'approved') throw srvErr('BAD_STATE');
+    } else {
+      const mine = submissions.filter(x => x.ip === conn.ip && x.status !== 'approved').length;
+      if (mine >= SUB_MAX_PENDING) throw srvErr('TOO_MANY_PENDING');
+      rec = { id: 's' + nid(), ticket: 'SET-' + crypto.randomBytes(2).toString('hex').toUpperCase() + '-' + crypto.randomBytes(2).toString('hex').toUpperCase(),
+        ip: conn.ip, createdAt: Date.now(), packId: null, version: 0 };
+      submissions.push(rec);
+    }
+    rec.pack = pack;
+    rec.name = pack.name;
+    rec.section = subSection(m.section);
+    rec.authorName = String(m.authorName || '').trim().slice(0,40);
+    rec.contact = String(m.contact || '').trim().slice(0,64);
+    rec.status = 'pending'; rec.note = ''; rec.reviewedBy = null; rec.reviewedAt = null; rec.updatedAt = Date.now();
+    subMediaIds(pack).forEach(id => { if (mediaOwner.has(id)) mediaOwner.set(id, 's'); });
+    if (submissions.length > 500) submissions.splice(0, submissions.length - 500);
+    saveSubmissions();
+    audit('pack_submit', conn.ip, rec.authorName || '-', rec.ticket);
+    return { ticket: rec.ticket, id: rec.id };
+  }
+  if (op === 'pack-submission-status'){
+    const rec = submissions.find(x => x.ticket === String(m.ticket || '').trim().toUpperCase());
+    if (!rec) throw srvErr('NOT_FOUND');
+    return subView(rec, true);
+  }
+  if (op === 'pack-submission-list'){
+    if (!activeAdmin(conn)) throw srvErr('PERMISSION_DENIED');
+    return { submissions: submissions.slice().sort((a,b) => (b.updatedAt||0) - (a.updatedAt||0)).map(s => subView(s, true)) };
+  }
+  if (op === 'pack-submission-decide'){
+    const a = activeAdmin(conn); if (!a) throw srvErr('PERMISSION_DENIED');
+    const rec = submissions.find(x => x.id === String(m.id || '')); if (!rec) throw srvErr('NOT_FOUND');
+    if (rec.status === 'approved') throw srvErr('BAD_STATE');
+    if (m.decision === 'approve'){
+      const section = subSection(m.section || rec.section);
+      const packId = rec.packId || ('sub-' + rec.id);
+      const prev = getVal(['kviz','packs',packId]);
+      const version = ((prev && Number(prev.version)) || 0) + 1;
+      const pub = Object.assign({}, rec.pack, { id: packId, custom: true, server: true, source: 'community',
+        section, owner: rec.authorName || 'сообщество', version, status: 'published', updatedAt: Date.now() });
+      setVal(['kviz','packs',packId], pub);
+      persistPacks();
+      subMediaIds(pub).forEach(id => mediaOwner.set(id, 'a'));
+      rec.status = 'approved'; rec.packId = packId; rec.section = section; rec.version = version;
+      rec.note = String(m.note || '').trim().slice(0,300);
+      rec.reviewedBy = a.login; rec.reviewedAt = Date.now(); rec.updatedAt = Date.now();
+      audit('pack_approve', conn.ip, a.login, rec.ticket + ' -> ' + packId);
+      notify(['kviz','packs']);
+    } else {
+      const note = String(m.note || '').trim().slice(0,300);
+      if (!note) throw srvErr('NOTE_REQUIRED');
+      rec.status = 'rejected'; rec.note = note; rec.reviewedBy = a.login; rec.reviewedAt = Date.now(); rec.updatedAt = Date.now();
+      subMediaIds(rec.pack).forEach(id => { if (mediaOwner.get(id) === 's') mediaOwner.set(id, 'sr'); });
+      audit('pack_reject', conn.ip, a.login, rec.ticket);
+    }
+    saveSubmissions();
+    return { status: rec.status, packId: rec.packId || null };
+  }
     if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
   if (op === 'login-guest'){
     if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
@@ -839,12 +1000,21 @@ setInterval(() => {
     }
   }
   for (const [pin, g] of guestRooms) if (!rooms.has(pin)) guestRooms.delete(pin);
-  const week = 7 * 24 * 3600 * 1000;
+  const week = 7 * 24 * 3600 * 1000, month = 30 * 24 * 3600 * 1000;
   for (const [id, own] of mediaOwner){
-    if (own !== 'g') continue;
+    if (own === 'a') continue;
+    const lim = own === 's' ? month : week;
     const v = getVal(['kviz', 'media', id]);
-    if (!v || !v.ts || now - v.ts > week){ mediaOwner.delete(id); removeVal(['kviz', 'media', id]); fs.unlink(mediaFile(id), () => {}); }
+    if (!v || !v.ts || now - v.ts > lim){ mediaOwner.delete(id); removeVal(['kviz', 'media', id]); fs.unlink(mediaFile(id), () => {}); }
   }
+  const kept = submissions.filter(s => s.status === 'approved' || now - (s.updatedAt || s.createdAt || 0) < month);
+  if (kept.length !== submissions.length){ submissions = kept; saveSubmissions(); }
+  for (const [ip, a] of subAttempts) if (now > a.until + 60000) subAttempts.delete(ip);
+  for (const [ip, a] of subMediaQuota) if (now > a.until + 60000) subMediaQuota.delete(ip);
+  const kept = submissions.filter(s => s.status === 'approved' || now - (s.updatedAt || s.createdAt || 0) < month);
+  if (kept.length !== submissions.length){ submissions = kept; saveSubmissions(); }
+  for (const [ip, a] of subAttempts) if (now > a.until + 60000) subAttempts.delete(ip);
+  for (const [ip, a] of subMediaQuota) if (now > a.until + 60000) subMediaQuota.delete(ip);
   reloadConfigIfChanged();
   for (const [tk, rec] of tokens) if (rec.exp < now) tokens.delete(tk);
   for (const [ip, a] of loginAttempts) if (now > a.until + 60000) loginAttempts.delete(ip);
@@ -868,6 +1038,7 @@ loadInvites();
 loadRequests();
 loadConfig();
 loadGames();
+loadSubmissions();
 loadPacksSections();
 seedPacksAndSections();
 cliAdmins();
