@@ -1,11 +1,12 @@
 'use strict';
 /* ============================================================
-   КВИЗ — собственный сервер. Этап A: аккаунты администраторов.
-   Запуск:            node server.js
-   Админы (CLI):      node server.js --add-admin ЛОГИН ПАРОЛЬ [--name ИМЯ] [--role owner|admin]
-                      node server.js --reset-pass ЛОГИН НОВЫЙ_ПАРОЛЬ
-                      node server.js --del-admin ЛОГИН
-                      node server.js --list-admins
+   КВИЗОСКОП — сервер. Этапы A–E + G1 (разделы/наборы) + G2 (модерация).
+   Запуск: node server.js
+   CLI:    node server.js --add-admin ЛОГИН ПАРОЛЬ [--name ИМЯ] [--role owner|admin]
+           node server.js --reset-pass ЛОГИН ПАРОЛЬ
+           node server.js --del-admin ЛОГИН
+           node server.js --list-admins
+           node server.js --access open|closed
    ============================================================ */
 const http = require('http');
 const fs = require('fs');
@@ -36,11 +37,11 @@ const MAX_ROOMS = 50;
 const MAX_QUEUE = 200;
 const MAX_MSG = 16 * 1024 * 1024;
 const LOGIN_RE = /^[a-z0-9_.-]{3,24}$/;
+const DAY = 24 * 3600 * 1000;
 
 function srvErr(code){ const e = new Error(code); e.code = code; return e; }
 const nid = () => crypto.randomBytes(4).toString('hex');
 
-/* ---------- Журнал событий ---------- */
 function audit(action, ip, login, extra){
   const line = new Date().toISOString() + ' ' + (ip || '-') + ' ' + (login || '-') + ' ' + action + (extra ? ' ' + extra : '') + '\n';
   fs.appendFile(AUDIT_FILE, line, () => {});
@@ -68,13 +69,11 @@ function saveAdminsSync(){
   adminsMtime = fs.statSync(ADMINS_FILE).mtimeMs;
 }
 function reloadAdminsIfChanged(){
-  fs.stat(ADMINS_FILE, (err, st) => {
-    if (err) return;
-    if (st.mtimeMs !== adminsMtime) loadAdmins();
-  });
+  fs.stat(ADMINS_FILE, (err, st) => { if (!err && st.mtimeMs !== adminsMtime) loadAdmins(); });
 }
 const findAdmin = lg => admins.find(a => a.login === lg);
 const adminById = id => admins.find(a => a.id === id);
+
 function initAdmins(){
   fs.mkdirSync(MEDIA_DIR, { recursive: true });
   if (fs.existsSync(ADMINS_FILE)) { loadAdmins(); return; }
@@ -95,8 +94,9 @@ function initAdmins(){
   admins = [{ id: 'owner', login: 'owner', name: 'Владелец', salt, hash, role: 'owner', status: 'active', createdAt: Date.now(), createdBy: src, lastLoginAt: 0 }];
   saveAdminsSync();
   if (src === 'migration') fs.renameSync(PASS_FILE, PASS_FILE + '.migrated');
-  console.log('Аккаунт владельца создан: логин owner (пароль — прежний пароль ведущего).');
+  console.log('Аккаунт владельца создан: логин owner.');
 }
+
 function cliAdmins(){
   const cmd = process.argv[2];
   if (!cmd || !cmd.startsWith('--')) return;
@@ -149,9 +149,9 @@ function cliAdmins(){
   }
 }
 
-/* ---------- Токены и лимиты входа ---------- */
-const tokens = new Map();           // токен → {exp, adminId}
-const loginAttempts = new Map();    // ip → {n, until}
+/* ---------- Токены ---------- */
+const tokens = new Map();
+const loginAttempts = new Map();
 function loginAllowed(ip){
   const now = Date.now();
   const a = loginAttempts.get(ip);
@@ -168,7 +168,7 @@ function activeAdmin(conn){
 function ownerAdmin(conn){ const a = activeAdmin(conn); return a && a.role === 'owner' ? a : null; }
 
 /* ---------- Приглашения ---------- */
-const INVITE_TTL = 7 * 24 * 3600 * 1000;
+const INVITE_TTL = 7 * DAY;
 let invites = [];
 function loadInvites(){
   try { const a = JSON.parse(fs.readFileSync(INVITES_FILE, 'utf8')); invites = Array.isArray(a) ? a : []; }
@@ -189,6 +189,7 @@ function redeemAllowed(ip){
   a.n++;
   return true;
 }
+
 /* ---------- Заявки на доступ ---------- */
 let requests = [];
 function loadRequests(){
@@ -200,11 +201,12 @@ const requestAttempts = new Map();
 function requestAllowed(ip){
   const now = Date.now();
   const a = requestAttempts.get(ip);
-  if (!a || now > a.until){ requestAttempts.set(ip, { n: 1, until: now + 60 * 60 * 1000 }); return true; }
+  if (!a || now > a.until){ requestAttempts.set(ip, { n: 1, until: now + 3600000 }); return true; }
   if (a.n >= 5) return false;
   a.n++;
   return true;
 }
+
 /* ---------- История игр ---------- */
 let games = [];
 const roomMeta = new Map();
@@ -240,64 +242,25 @@ function recordGame(pin, closedAt){
   saveGames();
   audit('game_recorded', '-', meta.owner || '-', 'pin=' + pin);
 }
-/* ---------- Разделы и персистентность наборов ---------- */
-const SECTIONS_DEFAULT = [
-  {id:'history', name:'История и события', emoji:'🏛️', order:1},
-  {id:'cities', name:'Города и краеведение', emoji:'🏙️', order:2},
-  {id:'cinema', name:'Кино и сериалы', emoji:'🎬', order:3},
-  {id:'music', name:'Музыка и песни', emoji:'🎵', order:4},
-  {id:'science', name:'Наука и космос', emoji:'🔬', order:5},
-  {id:'literature', name:'Литература и язык', emoji:'📚', order:6},
-  {id:'art', name:'Искусство и культура', emoji:'🎭', order:7},
-  {id:'sport', name:'Спорт и игры', emoji:'⚽', order:8},
-  {id:'nature', name:'Природа и животные', emoji:'🌿', order:9},
-  {id:'tech', name:'Техника и IT', emoji:'💻', order:10},
-  {id:'food', name:'Еда и напитки', emoji:'🍽️', order:11},
-  {id:'fest', name:'Праздники и традиции', emoji:'🎄', order:12},
-  {id:'kids', name:'Детям и школе', emoji:'🎒', order:13},
-  {id:'corp', name:'Корпоратив и тимбилдинг', emoji:'🤝', order:14},
-  {id:'mix', name:'Разное / микс', emoji:'🎲', order:15}
-];
-let packsSaveT = null, sectionsSaveT = null;
-function persistPacks(){
-  clearTimeout(packsSaveT);
-  packsSaveT = setTimeout(() => { fs.writeFileSync(PACKS_FILE, JSON.stringify(getVal(['kviz','packs']) || {})); }, 400);
-}
-function persistSections(){
-  clearTimeout(sectionsSaveT);
-  sectionsSaveT = setTimeout(() => { fs.writeFileSync(SECTIONS_FILE, JSON.stringify(getVal(['kviz','sections']) || {})); }, 400);
-}
-function loadPacksSections(){
-  try { const p = JSON.parse(fs.readFileSync(PACKS_FILE,'utf8')); if (p && typeof p === 'object') for (const k of Object.keys(p)) if (/^[A-Za-z0-9_-]{1,64}$/.test(k)) setVal(['kviz','packs',k], p[k]); } catch(e){}
-  try { const s = JSON.parse(fs.readFileSync(SECTIONS_FILE,'utf8')); if (s && typeof s === 'object') for (const k of Object.keys(s)) if (/^[A-Za-z0-9_-]{1,64}$/.test(k)) setVal(['kviz','sections',k], s[k]); } catch(e){}
-}
-function seedPacksAndSections(){
-  if (!getVal(['kviz','sections'])) {
-    setVal(['kviz','sections'], SECTIONS_DEFAULT.reduce((o,s)=>{ o[s.id]=s; return o; }, {}));
-    persistSections();
-  }
-  const existing = getVal(['kviz','packs']) || {};
-  try {
-    const seed = JSON.parse(fs.readFileSync(PACKS_SEED_FILE,'utf8'));
-    if (Array.isArray(seed)) seed.forEach(p => {
-      if (p && p.id && !existing[p.id]) setVal(['kviz','packs', p.id], p);
-    });
-    persistPacks();
-  } catch(e){}
-}
-/* ---------- Заявки на наборы (модерация) ---------- */
+
+/* ---------- Модерация наборов ---------- */
 let submissions = [];
 const subMediaIdRe = /^sm[a-f0-9]{8}$/;
 function subMediaIds(p){
   const ids = [];
   const qs = (p && Array.isArray(p.questions) ? p.questions : []).concat(p && p.final ? [p.final] : []);
-  qs.forEach(q => ['image','answerImage','audio'].forEach(k => { const r = q && q[k]; if (r && r.id && subMediaIdRe.test(r.id)) ids.push(r.id); }));
+  qs.forEach(q => ['image','answerImage','audio'].forEach(k => {
+    const r = q && q[k];
+    if (r && r.id && subMediaIdRe.test(r.id)) ids.push(r.id);
+  }));
   return ids;
 }
 function loadSubmissions(){
   try { const a = JSON.parse(fs.readFileSync(SUBMISSIONS_FILE, 'utf8')); submissions = Array.isArray(a) ? a : []; }
   catch(e){ submissions = []; }
-  submissions.forEach(s => subMediaIds(s.pack).forEach(id => mediaOwner.set(id, s.status === 'approved' ? 'a' : s.status === 'rejected' ? 'sr' : 's')));
+  submissions.forEach(s => subMediaIds(s.pack).forEach(id => {
+    mediaOwner.set(id, s.status === 'approved' ? 'a' : s.status === 'rejected' ? 'sr' : 's');
+  }));
 }
 function saveSubmissions(){ fs.writeFileSync(SUBMISSIONS_FILE, JSON.stringify(submissions)); }
 const SUB_MIN_Q = 5, SUB_MAX_Q = 60, SUB_MAX_PENDING = 5, SUB_PER_HOUR = 3;
@@ -309,43 +272,45 @@ function subAllowed(ip){
   const a = subAttempts.get(ip);
   if (!a || now > a.until){ subAttempts.set(ip, { n: 1, until: now + 3600000 }); return true; }
   if (a.n >= SUB_PER_HOUR) return false;
-  a.n++; return true;
+  a.n++;
+  return true;
 }
 function subMediaAllowed(ip, size){
   const now = Date.now();
   let a = subMediaQuota.get(ip);
   if (!a || now > a.until){ a = { files: 0, bytes: 0, until: now + 3600000 }; subMediaQuota.set(ip, a); }
   if (a.files >= SUB_MEDIA_FILES || a.bytes + size > SUB_MEDIA_BYTES) return false;
-  a.files++; a.bytes += size; return true;
+  a.files++; a.bytes += size;
+  return true;
 }
 function subSection(id){
   const s = getVal(['kviz','sections']) || {};
   return s && s[id] ? id : 'mix';
 }
 function subCleanQuestion(q){
-  const opts = (Array.isArray(q.options) ? q.options : []).map(o => String(o == null ? '' : o).trim().slice(0,120)).filter(Boolean);
+  const opts = (Array.isArray(q.options) ? q.options : []).map(o => String(o == null ? '' : o).trim().slice(0, 120)).filter(Boolean);
   let correct = Number(q.correct);
   if (!Number.isInteger(correct) || correct < 0 || correct >= opts.length) correct = -1;
   const media = k => {
     const r = q[k];
     if (!r) return null;
-    if (r.id && subMediaIdRe.test(r.id)) return { id: r.id, name: String(r.name||'файл').slice(0,60), mime: String(r.mime||'').slice(0,40), size: Number(r.size)||0 };
+    if (r.id && subMediaIdRe.test(r.id)) return { id: r.id, name: String(r.name || 'файл').slice(0, 60), mime: String(r.mime || '').slice(0, 40), size: Number(r.size) || 0 };
     const src = String(r.src || '');
-    if (/^https?:\/\//i.test(src)) return { src: src.slice(0,500), name: String(r.name||'по ссылке').slice(0,60) };
-    if (/^data:image\/svg\+xml/i.test(src) && src.length < 20000) return { src, name: String(r.name||'svg').slice(0,60) };
+    if (/^https?:\/\//i.test(src)) return { src: src.slice(0, 500), name: String(r.name || 'по ссылке').slice(0, 60) };
+    if (/^data:image\/svg\+xml/i.test(src) && src.length < 20000) return { src, name: String(r.name || 'svg').slice(0, 60) };
     return null;
   };
-  return { q: String(q.q||'').trim().slice(0,300), options: opts, correct,
-    cat: String(q.cat||'').trim().slice(0,28) || 'Викторина',
-    fact: String(q.fact||'').trim().slice(0,500),
+  return { q: String(q.q || '').trim().slice(0, 300), options: opts, correct,
+    cat: String(q.cat || '').trim().slice(0, 28) || 'Викторина',
+    fact: String(q.fact || '').trim().slice(0, 500),
     image: media('image'), answerImage: media('answerImage'), audio: media('audio'),
-    time: Math.max(0, Math.min(180, Number(q.time)||0)) };
+    time: Math.max(0, Math.min(180, Number(q.time) || 0)) };
 }
 function subCleanPack(p){
   const qs = (Array.isArray(p.questions) ? p.questions : []).slice(0, SUB_MAX_Q).map(subCleanQuestion);
   const fin = p.final && typeof p.final === 'object' ? subCleanQuestion(p.final) : null;
   if (fin && !fin.cat) fin.cat = 'Финал';
-  return { name: String(p.name||'').trim().slice(0,48), emoji: String(p.emoji||'📄').slice(0,4), questions: qs, final: fin };
+  return { name: String(p.name || '').trim().slice(0, 48), emoji: String(p.emoji || '📄').slice(0, 4), questions: qs, final: fin };
 }
 function subValidate(p){
   if (!p.name || p.name.length < 3) return 'name';
@@ -360,13 +325,14 @@ function subValidate(p){
 }
 function subView(s, withPack){
   const v = { id: s.id, ticket: s.ticket, name: s.name, section: s.section, authorName: s.authorName, contact: s.contact,
-    status: s.status, note: s.note || '', createdAt: s.createdAt, updatedAt: s.updatedAt, reviewedBy: s.reviewedBy || null,
-    reviewedAt: s.reviewedAt || null, packId: s.packId || null, version: s.version || 0,
+    status: s.status, note: s.note || '', createdAt: s.createdAt, updatedAt: s.updatedAt,
+    reviewedBy: s.reviewedBy || null, reviewedAt: s.reviewedAt || null, packId: s.packId || null, version: s.version || 0,
     questions: s.pack && s.pack.questions ? s.pack.questions.length : 0 };
   if (withPack) v.pack = s.pack;
   return v;
 }
-/* ---------- Режим сайта и гостевой доступ ---------- */
+
+/* ---------- Режим сайта и гости ---------- */
 let siteConfig = { accessMode: 'closed', changedBy: 'init', changedAt: Date.now() };
 let configMtime = 0;
 function loadConfig(){
@@ -379,14 +345,17 @@ function loadConfig(){
 function reloadConfigIfChanged(){
   fs.stat(CONFIG_FILE, (err, st) => { if (!err && st.mtimeMs !== configMtime) loadConfig(); });
 }
-function saveConfig(){ fs.writeFileSync(CONFIG_FILE, JSON.stringify(siteConfig, null, 2)); configMtime = fs.statSync(CONFIG_FILE).mtimeMs; }
+function saveConfig(){
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(siteConfig, null, 2));
+  configMtime = fs.statSync(CONFIG_FILE).mtimeMs;
+}
 const GUEST_TTL = 6 * 3600 * 1000;
 const GUEST_ROOMS_MAX = 20;
 const GUEST_ROOMS_PER = 5;
 const GUEST_MEDIA_FILES = 15;
 const GUEST_MEDIA_BYTES = 30 * 1024 * 1024;
-const guestRooms = new Map();   // pin → guestId
-const mediaOwner = new Map();   // media id → 'g'
+const guestRooms = new Map();
+const mediaOwner = new Map();
 const guestAttempts = new Map();
 function guestAllowed(ip){
   const now = Date.now();
@@ -398,6 +367,7 @@ function guestAllowed(ip){
 }
 function activeGuest(conn){ return conn && conn.role === 'guest' && conn.tokenExp > Date.now() ? conn.guestId : null; }
 function isHostConn(conn){ return !!activeAdmin(conn) || !!activeGuest(conn); }
+
 /* ---------- Дерево данных ---------- */
 const tree = new Map();
 function parsePath(p){
@@ -415,6 +385,7 @@ function getVal(parts){
     node = node.get(parts[i]);
     if (node === undefined) return null;
   }
+  if (node === undefined) return null;
   return node instanceof Map ? mapToObj(node) : node;
 }
 function setVal(parts, value){
@@ -476,9 +447,9 @@ function mediaFile(id){ return path.join(MEDIA_DIR, id + '.json'); }
 function persistMedia(id, rec){
   fs.writeFile(mediaFile(id), JSON.stringify(rec), err => { if (err) console.error('media write:', err.message); });
   mediaTs.set(id, Date.now());
-  if (mediaTs.size > 80){
+  if (mediaTs.size > 120){
     let oldest = null, ot = Infinity;
-    for (const [k, t] of mediaTs) if (t < ot){ ot = t; oldest = k; }
+    for (const [k, t] of mediaTs) if (t < ot && mediaOwner.get(k) !== 'a'){ ot = t; oldest = k; }
     if (oldest){ mediaTs.delete(oldest); removeVal(['kviz', 'media', oldest]); }
   }
 }
@@ -505,6 +476,65 @@ try {
       if (/^[A-Za-z0-9_-]{1,64}$/.test(k)) setVal(['kviz', 'bgm', k], v[k]);
 } catch(e){}
 
+/* ---------- Разделы и наборы ---------- */
+const SECTIONS_DEFAULT = [
+  {id:'history', name:'История и события', emoji:'🏛️', order:1},
+  {id:'cities', name:'Города и краеведение', emoji:'🏙️', order:2},
+  {id:'cinema', name:'Кино и сериалы', emoji:'🎬', order:3},
+  {id:'music', name:'Музыка и песни', emoji:'🎵', order:4},
+  {id:'science', name:'Наука и космос', emoji:'🔬', order:5},
+  {id:'literature', name:'Литература и язык', emoji:'📚', order:6},
+  {id:'art', name:'Искусство и культура', emoji:'🎭', order:7},
+  {id:'sport', name:'Спорт и игры', emoji:'⚽', order:8},
+  {id:'nature', name:'Природа и животные', emoji:'🌿', order:9},
+  {id:'tech', name:'Техника и IT', emoji:'💻', order:10},
+  {id:'food', name:'Еда и напитки', emoji:'🍽️', order:11},
+  {id:'fest', name:'Праздники и традиции', emoji:'🎄', order:12},
+  {id:'kids', name:'Детям и школе', emoji:'🎒', order:13},
+  {id:'corp', name:'Корпоратив и тимбилдинг', emoji:'🤝', order:14},
+  {id:'mix', name:'Разное / микс', emoji:'🎲', order:15}
+];
+let packsSaveT = null, sectionsSaveT = null;
+function persistPacks(){
+  clearTimeout(packsSaveT);
+  packsSaveT = setTimeout(() => {
+    fs.writeFile(PACKS_FILE, JSON.stringify(getVal(['kviz','packs']) || {}), err => { if (err) console.error('packs write:', err.message); });
+  }, 400);
+}
+function persistSections(){
+  clearTimeout(sectionsSaveT);
+  sectionsSaveT = setTimeout(() => {
+    fs.writeFile(SECTIONS_FILE, JSON.stringify(getVal(['kviz','sections']) || {}), err => { if (err) console.error('sections write:', err.message); });
+  }, 400);
+}
+function loadPacksSections(){
+  try {
+    const p = JSON.parse(fs.readFileSync(PACKS_FILE, 'utf8'));
+    if (p && typeof p === 'object') for (const k of Object.keys(p)) if (/^[A-Za-z0-9_-]{1,64}$/.test(k)) setVal(['kviz','packs',k], p[k]);
+  } catch(e){}
+  try {
+    const s = JSON.parse(fs.readFileSync(SECTIONS_FILE, 'utf8'));
+    if (s && typeof s === 'object') for (const k of Object.keys(s)) if (/^[A-Za-z0-9_-]{1,64}$/.test(k)) setVal(['kviz','sections',k], s[k]);
+  } catch(e){}
+}
+function seedPacksAndSections(){
+  if (!getVal(['kviz','sections'])){
+    const o = {};
+    SECTIONS_DEFAULT.forEach(s => { o[s.id] = s; });
+    setVal(['kviz','sections'], o);
+    persistSections();
+  }
+  const existing = getVal(['kviz','packs']) || {};
+  try {
+    const seed = JSON.parse(fs.readFileSync(PACKS_SEED_FILE, 'utf8'));
+    if (Array.isArray(seed)){
+      let added = 0;
+      seed.forEach(p => { if (p && p.id && !existing[p.id]){ setVal(['kviz','packs',p.id], p); added++; } });
+      if (added){ persistPacks(); console.log('Добавлено наборов из сида: ' + added); }
+    }
+  } catch(e){}
+}
+
 /* ---------- Права ---------- */
 function allowed(conn, op, parts, value){
   const host = isHostConn(conn);
@@ -515,10 +545,7 @@ function allowed(conn, op, parts, value){
   if (host){
     if (guest){
       if (section === 'bgm') return false;
-      if (section === 'packs' || section === 'sections'){
-        if (op === 'get' || op === 'sub') return true;
-        return false;
-      }
+      if (section === 'packs' || section === 'sections') return op === 'get' || op === 'sub';
       if (section === 'media' && op === 'set'){
         if ((conn.mediaCount || 0) >= GUEST_MEDIA_FILES) return false;
         if ((conn.mediaBytes || 0) + size > GUEST_MEDIA_BYTES) return false;
@@ -546,10 +573,11 @@ function allowed(conn, op, parts, value){
   return false;
 }
 
-/* ---------- Обработка команд ---------- */
+/* ---------- Команды ---------- */
 async function handleOp(conn, m){
   const op = String(m.op || '');
   if (op === 'ping') return { serverTime: Date.now() };
+
   if (op === 'login'){
     if (!loginAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
     reloadAdminsIfChanged();
@@ -562,12 +590,12 @@ async function handleOp(conn, m){
     const token = crypto.randomBytes(24).toString('hex');
     const exp = Date.now() + TOKEN_TTL;
     tokens.set(token, { exp, adminId: a.id });
-    conn.tokenExp = exp; conn.adminId = a.id;
-    conn.role = 'admin';
+    conn.tokenExp = exp; conn.adminId = a.id; conn.role = 'admin';
     a.lastLoginAt = Date.now();
     saveAdminsSync();
     return { token, expiresAt: exp, mustChange: !!a.mustChange, admin: { login: a.login, name: a.name, role: a.role } };
   }
+
   if (op === 'auth'){
     const rec = tokens.get(String(m.token || ''));
     if (!rec || rec.exp < Date.now()) throw srvErr('BAD_TOKEN');
@@ -582,7 +610,8 @@ async function handleOp(conn, m){
     conn.tokenExp = rec.exp; conn.adminId = a.id; conn.role = 'admin';
     return { expiresAt: rec.exp, admin: { login: a.login, name: a.name, role: a.role } };
   }
-     if (op === 'admin-list'){
+
+  if (op === 'admin-list'){
     if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
     return { admins: admins.map(a => ({ login: a.login, name: a.name, role: a.role, status: a.status, createdAt: a.createdAt, createdBy: a.createdBy, lastLoginAt: a.lastLoginAt || 0 })) };
   }
@@ -618,7 +647,9 @@ async function handleOp(conn, m){
     const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
     const a = findAdmin(normLogin(m.login)); if (!a) throw srvErr('NOT_FOUND');
     const temp = crypto.randomBytes(6).toString('base64url');
-    a.salt = crypto.randomBytes(16).toString('hex'); a.hash = hashPass(temp, a.salt); a.mustChange = true;
+    a.salt = crypto.randomBytes(16).toString('hex');
+    a.hash = hashPass(temp, a.salt);
+    a.mustChange = true;
     for (const [tk, rec] of tokens) if (rec.adminId === a.id) tokens.delete(tk);
     saveAdminsSync(); audit('admin_reset', conn.ip, o.login, 'target=' + a.login);
     return { tempPassword: temp };
@@ -627,10 +658,13 @@ async function handleOp(conn, m){
     const a = activeAdmin(conn); if (!a) throw srvErr('PERMISSION_DENIED');
     const pass = String(m.password || '');
     if (pass.length < 8) throw srvErr('BAD_PASSWORD_SHORT');
-    a.salt = crypto.randomBytes(16).toString('hex'); a.hash = hashPass(pass, a.salt); a.mustChange = false;
+    a.salt = crypto.randomBytes(16).toString('hex');
+    a.hash = hashPass(pass, a.salt);
+    a.mustChange = false;
     saveAdminsSync(); audit('pass_change', conn.ip, a.login);
     return {};
   }
+
   if (op === 'invite-create'){
     const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
     const iv = { code: newInviteCode(), createdBy: o.login, createdAt: Date.now(), expiresAt: Date.now() + INVITE_TTL, usedBy: null, usedAt: null, revoked: false };
@@ -661,22 +695,24 @@ async function handleOp(conn, m){
     admins.push(rec);
     iv.usedBy = login; iv.usedAt = Date.now();
     const rq = requests.find(x => x.inviteCode === iv.code);
-    if (rq) { rq.inviteUsed = true; saveRequests(); }
+    if (rq){ rq.inviteUsed = true; saveRequests(); }
     saveAdminsSync(); saveInvites();
     audit('invite_redeem', conn.ip, login, code);
     const token = crypto.randomBytes(24).toString('hex');
     const exp = Date.now() + TOKEN_TTL;
     tokens.set(token, { exp, adminId: rec.id });
-    conn.tokenExp = exp; conn.adminId = rec.id;
+    conn.tokenExp = exp; conn.adminId = rec.id; conn.role = 'admin';
     return { token, expiresAt: exp, admin: { login: rec.login, name: rec.name, role: rec.role } };
   }
+
   if (op === 'audit-read'){
     if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
     let txt = '';
     try { txt = fs.readFileSync(AUDIT_FILE, 'utf8'); } catch(e){}
     return { lines: txt.split('\n').filter(Boolean).slice(-200).reverse() };
   }
-    if (op === 'request-create'){
+
+  if (op === 'request-create'){
     if (!requestAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
     const name = String(m.name || '').trim().slice(0, 24);
     const contact = String(m.contact || '').trim().slice(0, 64);
@@ -713,17 +749,19 @@ async function handleOp(conn, m){
     saveRequests();
     return { inviteCode: rec.inviteCode };
   }
+
   if (op === 'games-list'){
     if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
     return { games: games.slice().sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0)) };
   }
+
   if (op === 'submit-media'){
     const data = String(m.data || '');
     if (!data.startsWith('data:')) throw srvErr('BAD_MEDIA');
     if (data.length > SUB_FILE_MAX) throw srvErr('MEDIA_TOO_BIG');
     if (!subMediaAllowed(conn.ip, data.length)) throw srvErr('MEDIA_QUOTA');
     const id = 'sm' + nid();
-    const rec = { id, data, mime: String(m.mime||'').slice(0,40), name: String(m.name||'файл').slice(0,60), size: Number(m.size) || data.length, ts: Date.now() };
+    const rec = { id, data, mime: String(m.mime || '').slice(0, 40), name: String(m.name || 'файл').slice(0, 60), size: Number(m.size) || data.length, ts: Date.now() };
     setVal(['kviz','media',id], rec);
     mediaOwner.set(id, 's');
     persistMedia(id, rec);
@@ -749,8 +787,8 @@ async function handleOp(conn, m){
     rec.pack = pack;
     rec.name = pack.name;
     rec.section = subSection(m.section);
-    rec.authorName = String(m.authorName || '').trim().slice(0,40);
-    rec.contact = String(m.contact || '').trim().slice(0,64);
+    rec.authorName = String(m.authorName || '').trim().slice(0, 40);
+    rec.contact = String(m.contact || '').trim().slice(0, 64);
     rec.status = 'pending'; rec.note = ''; rec.reviewedBy = null; rec.reviewedAt = null; rec.updatedAt = Date.now();
     subMediaIds(pack).forEach(id => { if (mediaOwner.has(id)) mediaOwner.set(id, 's'); });
     if (submissions.length > 500) submissions.splice(0, submissions.length - 500);
@@ -765,7 +803,7 @@ async function handleOp(conn, m){
   }
   if (op === 'pack-submission-list'){
     if (!activeAdmin(conn)) throw srvErr('PERMISSION_DENIED');
-    return { submissions: submissions.slice().sort((a,b) => (b.updatedAt||0) - (a.updatedAt||0)).map(s => subView(s, true)) };
+    return { submissions: submissions.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(s => subView(s, true)) };
   }
   if (op === 'pack-submission-decide'){
     const a = activeAdmin(conn); if (!a) throw srvErr('PERMISSION_DENIED');
@@ -782,12 +820,12 @@ async function handleOp(conn, m){
       persistPacks();
       subMediaIds(pub).forEach(id => mediaOwner.set(id, 'a'));
       rec.status = 'approved'; rec.packId = packId; rec.section = section; rec.version = version;
-      rec.note = String(m.note || '').trim().slice(0,300);
+      rec.note = String(m.note || '').trim().slice(0, 300);
       rec.reviewedBy = a.login; rec.reviewedAt = Date.now(); rec.updatedAt = Date.now();
       audit('pack_approve', conn.ip, a.login, rec.ticket + ' -> ' + packId);
       notify(['kviz','packs']);
     } else {
-      const note = String(m.note || '').trim().slice(0,300);
+      const note = String(m.note || '').trim().slice(0, 300);
       if (!note) throw srvErr('NOTE_REQUIRED');
       rec.status = 'rejected'; rec.note = note; rec.reviewedBy = a.login; rec.reviewedAt = Date.now(); rec.updatedAt = Date.now();
       subMediaIds(rec.pack).forEach(id => { if (mediaOwner.get(id) === 's') mediaOwner.set(id, 'sr'); });
@@ -796,7 +834,8 @@ async function handleOp(conn, m){
     saveSubmissions();
     return { status: rec.status, packId: rec.packId || null };
   }
-    if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
+
+  if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
   if (op === 'login-guest'){
     if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
     if (!guestAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
@@ -815,12 +854,12 @@ async function handleOp(conn, m){
     saveConfig(); audit('mode_' + mode, conn.ip, o.login);
     return { accessMode: mode };
   }
+
   const parts = parsePath(m.path);
   const pStr = parts.join('/');
-  const host = !!activeAdmin(conn);
 
   if (op === 'sub'){
-      const event = m.event === 'child_added' ? 'child_added' : 'value';
+    const event = m.event === 'child_added' ? 'child_added' : 'value';
     if (event === 'child_added'){
       const g = activeGuest(conn);
       if (g){
@@ -873,7 +912,11 @@ async function handleOp(conn, m){
       const hum = ppl.filter(id => !(m.value.players[id] && m.value.players[id].bot)).length;
       meta.maxPlayers = Math.max(meta.maxPlayers, ppl.length);
       meta.maxHumans = Math.max(meta.maxHumans, hum);
-      if (!meta.owner){ const ad = activeAdmin(conn); meta.owner = ad ? ad.login : 'guest:' + (conn.guestId || '?'); meta.guest = !ad; }
+      if (!meta.owner){
+        const ad = activeAdmin(conn);
+        meta.owner = ad ? ad.login : 'guest:' + (conn.guestId || '?');
+        meta.guest = !ad;
+      }
       roomMeta.set(pin, meta);
     }
     setVal(parts, m.value);
@@ -907,9 +950,16 @@ async function handleOp(conn, m){
   }
   if (op === 'remove'){
     if (!allowed(conn, 'remove', parts)) throw srvErr('PERMISSION_DENIED');
+    if (parts[1] === 'rooms' && parts.length === 3){
+      recordGame(parts[2], Date.now());
+      rooms.delete(parts[2]);
+      guestRooms.delete(parts[2]);
+    }
     removeVal(parts);
-    if (parts[1] === 'rooms' && parts.length === 3){ recordGame(parts[2], Date.now()); rooms.delete(parts[2]); guestRooms.delete(parts[2]); }
-    if (parts[1] === 'media' && parts.length === 3){ mediaTs.delete(parts[2]); fs.unlink(mediaFile(parts[2]), () => {}); }
+    if (parts[1] === 'media' && parts.length === 3){
+      mediaTs.delete(parts[2]); mediaOwner.delete(parts[2]);
+      fs.unlink(mediaFile(parts[2]), () => {});
+    }
     if (parts[1] === 'bgm') persistBgm();
     if (parts[1] === 'packs') persistPacks();
     if (parts[1] === 'sections') persistSections();
@@ -930,7 +980,7 @@ const httpServer = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://local');
   if (u.pathname === '/api/health'){
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size, admins: admins.length, time: Date.now() }));
+    res.end(JSON.stringify({ ok: true, rooms: rooms.size, admins: admins.length, packs: Object.keys(getVal(['kviz','packs']) || {}).length, subs: submissions.length, time: Date.now() }));
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD'){ res.writeHead(405); res.end(); return; }
@@ -958,8 +1008,9 @@ wss.on('connection', (ws, req) => {
   const conn = {
     ws,
     ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(),
-    tokenExp: 0, adminId: null, alive: true,
+    tokenExp: 0, adminId: null, role: null, guestId: null, alive: true,
     vSubs: new Set(), cSubs: new Set(),
+    mediaCount: 0, mediaBytes: 0,
     bucket: 40, last: Date.now()
   };
   ws._conn = conn;
@@ -987,7 +1038,7 @@ wss.on('connection', (ws, req) => {
   ws.on('error', () => {});
 });
 
-/* ---------- Уборка и наблюдения ---------- */
+/* ---------- Уборка ---------- */
 setInterval(() => {
   const now = Date.now();
   for (const [pin, t] of rooms){
@@ -996,32 +1047,39 @@ setInterval(() => {
       recordGame(pin, now);
       const parts = ['kviz', 'rooms', pin];
       removeVal(parts);
+      guestRooms.delete(pin);
       notify(parts);
     }
   }
-  for (const [pin, g] of guestRooms) if (!rooms.has(pin)) guestRooms.delete(pin);
-  const week = 7 * 24 * 3600 * 1000, month = 30 * 24 * 3600 * 1000;
+  for (const [pin] of guestRooms) if (!rooms.has(pin)) guestRooms.delete(pin);
+
+  const week = 7 * DAY, month = 30 * DAY;
   for (const [id, own] of mediaOwner){
     if (own === 'a') continue;
     const lim = own === 's' ? month : week;
     const v = getVal(['kviz', 'media', id]);
-    if (!v || !v.ts || now - v.ts > lim){ mediaOwner.delete(id); removeVal(['kviz', 'media', id]); fs.unlink(mediaFile(id), () => {}); }
+    if (!v || !v.ts || now - v.ts > lim){
+      mediaOwner.delete(id); mediaTs.delete(id);
+      removeVal(['kviz', 'media', id]);
+      fs.unlink(mediaFile(id), () => {});
+    }
   }
   const kept = submissions.filter(s => s.status === 'approved' || now - (s.updatedAt || s.createdAt || 0) < month);
   if (kept.length !== submissions.length){ submissions = kept; saveSubmissions(); }
   for (const [ip, a] of subAttempts) if (now > a.until + 60000) subAttempts.delete(ip);
   for (const [ip, a] of subMediaQuota) if (now > a.until + 60000) subMediaQuota.delete(ip);
-  const kept = submissions.filter(s => s.status === 'approved' || now - (s.updatedAt || s.createdAt || 0) < month);
-  if (kept.length !== submissions.length){ submissions = kept; saveSubmissions(); }
-  for (const [ip, a] of subAttempts) if (now > a.until + 60000) subAttempts.delete(ip);
-  for (const [ip, a] of subMediaQuota) if (now > a.until + 60000) subMediaQuota.delete(ip);
-  reloadConfigIfChanged();
-  for (const [tk, rec] of tokens) if (rec.exp < now) tokens.delete(tk);
+  for (const [ip, a] of guestAttempts) if (now > a.until + 60000) guestAttempts.delete(ip);
+  for (const [ip, a] of redeemAttempts) if (now > a.until + 60000) redeemAttempts.delete(ip);
+  for (const [ip, a] of requestAttempts) if (now > a.until + 60000) requestAttempts.delete(ip);
   for (const [ip, a] of loginAttempts) if (now > a.until + 60000) loginAttempts.delete(ip);
+  for (const [tk, rec] of tokens) if (rec.exp < now) tokens.delete(tk);
+
   let diag = tree.get('kviz');
   diag = diag instanceof Map ? diag.get('diag') : undefined;
   if (diag instanceof Map)
     for (const [k, v] of diag) if (!v || !v.t || now - v.t > 300000) diag.delete(k);
+
+  reloadConfigIfChanged();
   reloadAdminsIfChanged();
   wss.clients.forEach(ws => {
     const c = ws._conn;
@@ -1038,11 +1096,11 @@ loadInvites();
 loadRequests();
 loadConfig();
 loadGames();
-loadSubmissions();
 loadPacksSections();
 seedPacksAndSections();
+loadSubmissions();
 cliAdmins();
 httpServer.listen(PORT, () => {
   console.log('Квиз-сервер запущен: http://localhost:' + PORT);
-  console.log('Администраторов: ' + admins.length + ' (владелец: owner)');
+  console.log('Администраторов: ' + admins.length + ' · наборов: ' + Object.keys(getVal(['kviz','packs']) || {}).length + ' · заявок на наборы: ' + submissions.length);
 });
