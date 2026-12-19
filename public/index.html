@@ -1717,7 +1717,7 @@ store.set(K_SEED, '1');
 /* ==================== СОСТОЯНИЕ ==================== */
 let role='none', room=null, me=null, uiScreen='landing';
 let hostUnlocked = KvizAuth.isHost();
-const setup = {packId:'dmitrov', time:20, bots:3, limit:10, shuffle:true, auto:false, autoReveal:12, autoBoard:6};
+const setup = {packId:'dmitrov', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12};
 const joinState = {emoji:pick(EMO)};
 const lib = {search:'', sort:'name'};
 const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q', dirty:false, undo:[], focusAns:-1};
