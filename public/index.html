@@ -2467,9 +2467,9 @@ const rem = room.questionEndsAt - now;
 earlyRevealAt = 0;
 if (rem <= 0) toReveal();
 else scheduleBots(rem);
+}
 if (room.auto && room.phase === 'reveal' && !room.revealUntil) room.revealUntil = now + (Number(room.autoReveal) || 12) * 1000;
 if (room.auto && room.phase === 'leaderboard' && !room.boardUntil) room.boardUntil = now + (Number(room.autoBoard) || 6) * 1000;
-}
 }
 /* ==================== ИГРОК ==================== */
 async function doJoin(){
@@ -3464,11 +3464,11 @@ if (ring) { ring.style.strokeDashoffset = (326.73 * (1 - rem / dur)).toFixed(1);
 if (num) { num.textContent = sec; num.style.color = sec <= 5 ? '#E30613' : ''; }
 if (wrap) wrap.classList.toggle('low', sec <= 5);
 if (sec !== lastTickSec) { lastTickSec = sec; if (sec <= 5 && sec >= 1) AudioFX.play('tick'); }
+}
 const acR = byId('autoChipR');
 if (acR && room.auto && room.phase === 'reveal' && room.revealUntil) acR.textContent = '⏭ Следующий вопрос через ' + Math.max(0, Math.ceil((room.revealUntil - now) / 1000)) + ' с';
 const acB = byId('autoChipB');
 if (acB && room.auto && room.phase === 'leaderboard' && room.boardUntil) acB.textContent = '⏭ Дальше через ' + Math.max(0, Math.ceil((room.boardUntil - now) / 1000)) + ' с';
-}
 }
 let lastFrame = performance.now();
 function loop(t){
@@ -3521,7 +3521,7 @@ byId('modal').hidden = false;
 const inp = t.querySelector('input,textarea');
 if (inp) inp.focus(); else ok.focus();
 }
-function closeModal(run){ byId('modal').hidden = true; const cb = modalCb; modalCb = null; if (run && cb) cb(); }
+function closeModal(run){ byId('modal').hidden = true; const cb = modalCb; const ccb = modalCancelCb; modalCb = null; modalCancelCb = null; if (run && cb) cb(); else if (!run && ccb) ccb(); }
 function exitModal(){
 if (role === 'host') openModal({title:'Закрыть комнату?', text:'Игра завершится для всех игроков.', ok:'Закрыть', danger:true, cb:closeRoom});
 else if (role === 'player') openModal({title:'Выйти из игры?', text:'Ваш прогресс в этой комнате будет потерян.', ok:'Выйти', danger:true, cb:doLeave});
