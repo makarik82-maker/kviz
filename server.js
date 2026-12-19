@@ -25,6 +25,9 @@ const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
 const REQUESTS_FILE = path.join(DATA_DIR, 'requests.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const GAMES_FILE = path.join(DATA_DIR, 'games.json');
+const PACKS_FILE = path.join(DATA_DIR, 'packs.json');
+const SECTIONS_FILE = path.join(DATA_DIR, 'sections.json');
+const PACKS_SEED_FILE = path.join(DATA_DIR, 'packs-seed.json');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
 const ROOM_GRACE = 120 * 1000;
@@ -236,6 +239,51 @@ function recordGame(pin, closedAt){
   saveGames();
   audit('game_recorded', '-', meta.owner || '-', 'pin=' + pin);
 }
+/* ---------- Разделы и персистентность наборов ---------- */
+const SECTIONS_DEFAULT = [
+  {id:'history', name:'История и события', emoji:'🏛️', order:1},
+  {id:'cities', name:'Города и краеведение', emoji:'🏙️', order:2},
+  {id:'cinema', name:'Кино и сериалы', emoji:'🎬', order:3},
+  {id:'music', name:'Музыка и песни', emoji:'🎵', order:4},
+  {id:'science', name:'Наука и космос', emoji:'🔬', order:5},
+  {id:'literature', name:'Литература и язык', emoji:'📚', order:6},
+  {id:'art', name:'Искусство и культура', emoji:'🎭', order:7},
+  {id:'sport', name:'Спорт и игры', emoji:'⚽', order:8},
+  {id:'nature', name:'Природа и животные', emoji:'🌿', order:9},
+  {id:'tech', name:'Техника и IT', emoji:'💻', order:10},
+  {id:'food', name:'Еда и напитки', emoji:'🍽️', order:11},
+  {id:'fest', name:'Праздники и традиции', emoji:'🎄', order:12},
+  {id:'kids', name:'Детям и школе', emoji:'🎒', order:13},
+  {id:'corp', name:'Корпоратив и тимбилдинг', emoji:'🤝', order:14},
+  {id:'mix', name:'Разное / микс', emoji:'🎲', order:15}
+];
+let packsSaveT = null, sectionsSaveT = null;
+function persistPacks(){
+  clearTimeout(packsSaveT);
+  packsSaveT = setTimeout(() => { fs.writeFileSync(PACKS_FILE, JSON.stringify(getVal(['kviz','packs']) || {})); }, 400);
+}
+function persistSections(){
+  clearTimeout(sectionsSaveT);
+  sectionsSaveT = setTimeout(() => { fs.writeFileSync(SECTIONS_FILE, JSON.stringify(getVal(['kviz','sections']) || {})); }, 400);
+}
+function loadPacksSections(){
+  try { const p = JSON.parse(fs.readFileSync(PACKS_FILE,'utf8')); if (p && typeof p === 'object') for (const k of Object.keys(p)) if (/^[A-Za-z0-9_-]{1,64}$/.test(k)) setVal(['kviz','packs',k], p[k]); } catch(e){}
+  try { const s = JSON.parse(fs.readFileSync(SECTIONS_FILE,'utf8')); if (s && typeof s === 'object') for (const k of Object.keys(s)) if (/^[A-Za-z0-9_-]{1,64}$/.test(k)) setVal(['kviz','sections',k], s[k]); } catch(e){}
+}
+function seedPacksAndSections(){
+  if (!getVal(['kviz','sections'])) {
+    setVal(['kviz','sections'], SECTIONS_DEFAULT.reduce((o,s)=>{ o[s.id]=s; return o; }, {}));
+    persistSections();
+  }
+  const existing = getVal(['kviz','packs']) || {};
+  try {
+    const seed = JSON.parse(fs.readFileSync(PACKS_SEED_FILE,'utf8'));
+    if (Array.isArray(seed)) seed.forEach(p => {
+      if (p && p.id && !existing[p.id]) setVal(['kviz','packs', p.id], p);
+    });
+    persistPacks();
+  } catch(e){}
+}
 /* ---------- Режим сайта и гостевой доступ ---------- */
 let siteConfig = { accessMode: 'closed', changedBy: 'init', changedAt: Date.now() };
 let configMtime = 0;
@@ -384,7 +432,11 @@ function allowed(conn, op, parts, value){
   if (parts[0] !== 'kviz') return false;
   if (host){
     if (guest){
-      if (section === 'packs' || section === 'bgm') return false;
+      if (section === 'bgm') return false;
+      if (section === 'packs' || section === 'sections'){
+        if (op === 'get' || op === 'sub') return true;
+        return false;
+      }
       if (section === 'media' && op === 'set'){
         if ((conn.mediaCount || 0) >= GUEST_MEDIA_FILES) return false;
         if ((conn.mediaBytes || 0) + size > GUEST_MEDIA_BYTES) return false;
@@ -673,6 +725,8 @@ async function handleOp(conn, m){
       persistMedia(parts[2], m.value);
     }
     if (parts[1] === 'bgm') persistBgm();
+    if (parts[1] === 'packs') persistPacks();
+    if (parts[1] === 'sections') persistSections();
     notify(parts);
     return {};
   }
@@ -696,6 +750,8 @@ async function handleOp(conn, m){
     if (parts[1] === 'rooms' && parts.length === 3){ recordGame(parts[2], Date.now()); rooms.delete(parts[2]); guestRooms.delete(parts[2]); }
     if (parts[1] === 'media' && parts.length === 3){ mediaTs.delete(parts[2]); fs.unlink(mediaFile(parts[2]), () => {}); }
     if (parts[1] === 'bgm') persistBgm();
+    if (parts[1] === 'packs') persistPacks();
+    if (parts[1] === 'sections') persistSections();
     notify(parts);
     return {};
   }
@@ -812,6 +868,8 @@ loadInvites();
 loadRequests();
 loadConfig();
 loadGames();
+loadPacksSections();
+seedPacksAndSections();
 cliAdmins();
 httpServer.listen(PORT, () => {
   console.log('Квиз-сервер запущен: http://localhost:' + PORT);
