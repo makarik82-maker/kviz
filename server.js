@@ -765,7 +765,7 @@ async function handleOp(conn, m){
     setVal(['kviz','media',id], rec);
     mediaOwner.set(id, 's');
     persistMedia(id, rec);
-    return { id };
+    return { mediaId: id };
   }
   if (op === 'pack-submit'){
     if (!subAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
@@ -794,12 +794,15 @@ async function handleOp(conn, m){
     if (submissions.length > 500) submissions.splice(0, submissions.length - 500);
     saveSubmissions();
     audit('pack_submit', conn.ip, rec.authorName || '-', rec.ticket);
-    return { ticket: rec.ticket, id: rec.id };
+    return { ticket: rec.ticket, submissionId: rec.id };
   }
   if (op === 'pack-submission-status'){
     const rec = submissions.find(x => x.ticket === String(m.ticket || '').trim().toUpperCase());
     if (!rec) throw srvErr('NOT_FOUND');
     return subView(rec, true);
+  }
+  if (op === 'pack-submission-mine'){
+    return { submissions: submissions.filter(x => x.ip === conn.ip).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(s => subView(s, false)) };
   }
   if (op === 'pack-submission-list'){
     if (!activeAdmin(conn)) throw srvErr('PERMISSION_DENIED');
@@ -1026,7 +1029,7 @@ wss.on('connection', (ws, req) => {
     conn.bucket -= 1;
     try {
       const r = await handleOp(conn, m);
-      send(conn, Object.assign({ id: m.id, ok: true }, r));
+      send(conn, Object.assign({}, r, { id: m.id, ok: true }));
     } catch(e){
       send(conn, { id: m.id, ok: false, error: e.code || 'SERVER_ERROR' });
     }
