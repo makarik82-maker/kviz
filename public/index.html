@@ -859,6 +859,10 @@ if (/rate/i.test(code)) return 'Слишком много запросов — �
 if (/busy/i.test(code)) return 'Сервер занят: слишком много комнат. Попробуйте позже.';
 if (/quota/i.test(code)) return 'Лимит гостевых медиа исчерпан (15 файлов / 30 МБ).';
 if (/mode/i.test(code)) return 'Сайт закрыт для гостевых игр — нужен вход администратора.';
+if (/bad_pack/i.test(code)) return 'Набор не прошёл проверку: 5–60 вопросов, у каждого текст, 2–6 ответов и отмеченный правильный.';
+if (/note_required/i.test(code)) return 'Укажите комментарий — без него вернуть набор нельзя.';
+if (/too_many_pending/i.test(code)) return 'Слишком много незавершённых заявок (максимум 5). Дождитесь проверки.';
+if (/media_quota|media_too_big|bad_media/i.test(code)) return 'Лимит медиа: до 10 файлов / 20 МБ в час, файл до 4 МБ.';
 return 'Ошибка сервера: ' + code;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1373,6 +1377,98 @@ if (p._migrating || serverPacks.some(s => s.id === p.id)) return;
 p._migrating = true;
 ensurePackMedia(p).then(() => fbDb.ref('kviz/packs/' + p.id).set(serverPackOf(p))).catch(() => {});
 });
+}
+/* ==================== МОДЕРАЦИЯ НАБОРОВ ==================== */
+const K_SUBS = 'kviz:mySubmissions';
+let mySubmissions = [];
+const SECTIONS_FALLBACK = [
+{id:'history',name:'История и события',emoji:'🏛️'},{id:'cities',name:'Города и краеведение',emoji:'🏙️'},
+{id:'cinema',name:'Кино и сериалы',emoji:'🎬'},{id:'music',name:'Музыка и песни',emoji:'🎵'},
+{id:'science',name:'Наука и космос',emoji:'🔬'},{id:'literature',name:'Литература и язык',emoji:'📚'},
+{id:'art',name:'Искусство и культура',emoji:'🎭'},{id:'sport',name:'Спорт и игры',emoji:'⚽'},
+{id:'nature',name:'Природа и животные',emoji:'🌿'},{id:'tech',name:'Техника и IT',emoji:'💻'},
+{id:'food',name:'Еда и напитки',emoji:'🍽️'},{id:'fest',name:'Праздники и традиции',emoji:'🎄'},
+{id:'kids',name:'Детям и школе',emoji:'🎒'},{id:'corp',name:'Корпоратив и тимбилдинг',emoji:'🤝'},
+{id:'mix',name:'Разное / микс',emoji:'🎲'}
+];
+const sectionsList = () => (typeof serverSections !== 'undefined' && serverSections.length) ? serverSections : SECTIONS_FALLBACK;
+const sectionName = id => { const s = sectionsList().find(x => x.id === id); return s ? s.emoji + ' ' + s.name : '🎲 Разное / микс'; };
+function loadMySubmissions(){ try { const a = JSON.parse(store.get(K_SUBS)); mySubmissions = Array.isArray(a) ? a : []; } catch(e){ mySubmissions = []; } }
+function saveMySubmissions(){ store.set(K_SUBS, JSON.stringify(mySubmissions.slice(0, 30))); }
+function rememberSubmission(ticket, name, packLocalId){
+const i = mySubmissions.findIndex(x => x.ticket === ticket);
+const rec = { ticket, name, packLocalId: packLocalId || null, status: 'pending', note: '', updatedAt: Date.now() };
+if (i >= 0) mySubmissions[i] = Object.assign({}, mySubmissions[i], rec); else mySubmissions.unshift(rec);
+saveMySubmissions();
+}
+async function uploadSubmissionMedia(p){
+for (const q of packAll(p)) for (const slot of ['image','answerImage','audio']){
+const r = q[slot];
+if (!r || !r.id || /^sm[a-f0-9]{8}$/.test(r.id)) continue;
+const data = await Media.get(r.id);
+if (!data) { q[slot] = null; continue; }
+const res = await KvizAuth.pub('submit-media', { data, mime: r.mime || '', name: r.name || 'файл', size: r.size || data.length });
+q[slot] = { id: res.id, name: r.name || 'файл', mime: r.mime || '', size: r.size || 0 };
+}
+}
+function submitPackForReview(resubmitTicket){
+if (!editor.pack) return;
+saveEditor(true);
+const p = clone(editor.pack);
+if (p.questions.length < 5) { toast('Для модерации нужно минимум 5 вопросов', 'err'); return; }
+if (p.questions.length > 60) { toast('Для модерации максимум 60 вопросов', 'err'); return; }
+const errs = packErrors(p);
+if (errs.length) { toast('Вопрос ' + (errs[0].i+1) + ': ' + errs[0].msg, 'err'); return; }
+const sec = p.section || 'mix';
+const opts = sectionsList().map(s => '<option value="' + s.id + '" ' + (s.id === sec ? 'selected' : '') + '>' + s.emoji + ' ' + esc(s.name) + '</option>').join('');
+openModal({ title: resubmitTicket ? 'Отправить повторно' : 'Отправить на модерацию', wide:true,
+html:'<p>Набор уйдёт владельцу на проверку. После одобрения он появится в общей библиотеке.</p>'
++ '<label class="field-label">Раздел</label><select class="select" id="sbSection">' + opts + '</select>'
++ '<input class="input" id="sbAuthor" placeholder="Ваше имя или ник (подпись автора)" maxlength="40" style="margin-top:8px">'
++ '<input class="input" id="sbContact" placeholder="Контакт для связи (email или @telegram)" maxlength="64" style="margin-top:8px">'
++ '<label class="switch-row" style="margin-top:12px"><input type="checkbox" id="sbRights"><span class="switch"></span><span>Я автор вопросов или имею права на их использование</span></label>',
+ok:'Отправить', cb:async () => {
+if (!byId('sbRights').checked) { toast('Подтвердите права на вопросы', 'err'); return; }
+const author = byId('sbAuthor').value.trim(), contact = byId('sbContact').value.trim();
+if (author.length < 2 || !contact) { toast('Укажите имя и контакт', 'err'); return; }
+try {
+toast('Выгружаем медиа и отправляем…', 'info');
+await uploadSubmissionMedia(p);
+const r = await KvizAuth.pub('pack-submit', { pack: p, section: byId('sbSection').value, authorName: author, contact, ticket: resubmitTicket || '' });
+rememberSubmission(r.ticket, p.name, editor.pack.id);
+openModal({ title:'Заявка отправлена', html:'<p>Сохраните номер заявки — по нему проверяется статус и возвращается набор на доработку:</p><pre class="diag-rules">' + esc(r.ticket) + '</pre><p class="hint">Раздел «Мои заявки» хранит номера на этом устройстве.</p>', ok:'Копировать номер', cb:() => copyText(r.ticket, 'Номер заявки скопирован') });
+} catch(e){ toast(fbErrText(e), 'err'); }
+}});
+}
+async function refreshMySubmissions(){
+for (const s of mySubmissions){
+try {
+const r = await KvizAuth.pub('pack-submission-status', { ticket: s.ticket });
+s.status = r.status; s.note = r.note || ''; s.name = r.name; s.section = r.section; s.updatedAt = r.updatedAt; s.packId = r.packId || null;
+} catch(e){ s.status = 'missing'; }
+}
+saveMySubmissions(); render(true);
+}
+function tplMyPacks(){
+const rows = mySubmissions.map(s => {
+const badge = s.status === 'approved' ? 'badge--ok' : s.status === 'rejected' ? 'badge--mag' : s.status === 'missing' ? 'badge--warn' : 'badge--vio';
+const label = s.status === 'approved' ? 'опубликован' : s.status === 'rejected' ? 'возвращён на доработку' : s.status === 'missing' ? 'не найден' : 'на модерации';
+return '<div class="card pcard"><div class="pcard-head"><div class="pcard-emoji">' + (s.status === 'approved' ? '✅' : s.status === 'rejected' ? '↩' : '📨') + '</div><div style="min-width:0"><div class="pcard-title">' + esc(s.name || 'Набор') + '</div>'
++ '<div class="pcard-meta"><span class="badge ' + badge + '">' + label + '</span><span style="font-family:ui-monospace,Consolas,monospace">' + esc(s.ticket) + '</span></div></div></div>'
++ (s.section ? '<div class="pcard-meta"><span>' + esc(sectionName(s.section)) + '</span></div>' : '')
++ (s.note ? '<p class="hint">Комментарий модератора: ' + esc(s.note) + '</p>' : '')
++ '<div class="pcard-actions">'
++ (s.packLocalId && findPack(s.packLocalId) ? '<button class="btn btn--ghost btn--sm" type="button" data-action="edit-pack" data-id="' + esc(s.packLocalId) + '">✎ Открыть черновик</button>' : '')
++ (s.status === 'rejected' && s.packLocalId && findPack(s.packLocalId) ? '<button class="btn btn--primary btn--sm" type="button" data-action="sub-resubmit" data-id="' + esc(s.ticket) + '" data-pack="' + esc(s.packLocalId) + '">↻ Отправить повторно</button>' : '')
++ '<button class="btn btn--ghost btn--sm" type="button" data-action="copy-text" data-id="' + esc(s.ticket) + '">⧉ Номер</button>'
++ '</div></div>';
+}).join('');
+return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Мои заявки 📨</h2>'
++ '<p class="screen-sub in" style="--i:0">Наборы, отправленные на модерацию с этого устройства</p>'
++ '<div class="toolbar in" style="--i:1"><button class="btn btn--primary btn--sm" type="button" data-action="sub-refresh">🔄 Обновить статусы</button>'
++ '<button class="btn btn--ghost btn--sm" type="button" data-action="sub-check">🔎 Проверить по номеру</button>'
++ '<button class="btn btn--ghost btn--sm" type="button" data-action="back-packs">← К наборам</button></div>'
++ '<div class="pack-grid">' + (rows || '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">📨</div>Заявок пока нет. Откройте свой набор в редакторе и нажмите «Отправить на модерацию».</div>') + '</div></div>';
 }
 function blankQuestion(){ return {q:'', options:['','','',''], correct:0, cat:'', fact:'', image:null, answerImage:null, audio:null, time:0}; }
 function cleanQuestion(q){
@@ -2744,7 +2840,7 @@ return '<div class="fact-card in" style="--i:' + i + '"><span class="fact-ico" a
 }
 /* ==================== ШАБЛОНЫ ==================== */
 /* ==================== ПАНЕЛЬ ВЛАДЕЛЬЦА ==================== */
-const adminUI = { tab:'admins', admins:[], invites:[], requests:[], games:[], lines:[] };
+const adminUI = { tab:'admins', admins:[], invites:[], requests:[], games:[], submissions:[], lines:[] };
 function fmtDate(ts){ return ts ? new Date(ts).toLocaleString('ru-RU', {day:'2-digit', month:'2-digit', year:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—'; }
 function fmtDur(s){ if (s == null) return '—'; s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ' мин ' + (s % 60) + ' с'; }
 function tplAdminPanel(){
@@ -2788,12 +2884,24 @@ body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button
 + (g.podium && g.podium.length ? '<p class="hint">🥇 ' + esc(g.podium[0].name) + ' (' + g.podium[0].score + ')' + (g.podium[1] ? ' · 🥈 ' + esc(g.podium[1].name) + ' (' + g.podium[1].score + ')' : '') + (g.podium[2] ? ' · 🥉 ' + esc(g.podium[2].name) + ' (' + g.podium[2].score + ')' : '') + '</p>' : '')
 + '</div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">📊</div>Игр пока не было — история появится после первой закрытой комнаты</div>') + '</div>'
 + (G.length > 100 ? '<p class="hint" style="margin-top:.6rem">Показаны последние 100 игр из ' + G.length + '. Полная история (до 500 игр) хранится на сервере в data/games.json.</p>' : '');
+} else if (adminUI.tab === 'submod'){
+const S = adminUI.submissions;
+const pend = S.filter(x => x.status === 'pending').length;
+body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button><span class="chip chip--warn">На модерации: ' + pend + '</span></div>'
++ '<div class="pack-grid">' + (S.length ? S.map(s =>
+'<div class="card pcard"><div class="pcard-head"><div class="pcard-emoji">' + (s.status === 'pending' ? '📨' : s.status === 'approved' ? '✅' : '↩') + '</div><div style="min-width:0"><div class="pcard-title">' + esc(s.name) + '</div>'
++ '<div class="pcard-meta"><span class="badge ' + (s.status === 'pending' ? 'badge--warn' : s.status === 'approved' ? 'badge--ok' : 'badge--mag') + '">' + (s.status === 'pending' ? 'на модерации' : s.status === 'approved' ? 'опубликован' : 'возвращён') + '</span><span>' + esc(sectionName(s.section)) + '</span><span>' + s.questions + ' вопр.</span>' + (s.version ? '<span class="badge">v' + s.version + '</span>' : '') + '</div></div></div>'
++ '<div class="pcard-meta"><span>Автор: ' + esc(s.authorName || '—') + '</span><span>' + esc(s.contact || '—') + '</span><span>' + fmtDate(s.updatedAt) + '</span></div>'
++ (s.note ? '<p class="hint">Комментарий: ' + esc(s.note) + '</p>' : '')
++ '<div class="pcard-actions"><button class="btn btn--ghost btn--sm" type="button" data-action="submod-preview" data-id="' + esc(s.id) + '">👁 Превью</button>'
++ (s.status !== 'approved' ? '<button class="btn btn--primary btn--sm" type="button" data-action="submod-approve" data-id="' + esc(s.id) + '">✅ Одобрить</button><button class="btn btn--danger btn--sm" type="button" data-action="submod-reject" data-id="' + esc(s.id) + '">↩ Вернуть</button>' : '<span class="hint">Опубликован: ' + esc(s.packId || '') + '</span>')
++ '</div></div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">📨</div>Заявок на наборы пока нет</div>') + '</div>';
 } else {
 body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div><pre class="diag-rules" style="max-height:52vh;overflow:auto">' + (adminUI.lines.length ? adminUI.lines.map(esc).join('\n') : 'Журнал пуст') + '</pre>';
 }
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Панель администратора 🛡</h2><p class="screen-sub in" style="--i:0">Вы вошли как ' + esc(me.name || '') + ' (' + esc(me.login || '') + ')</p>'
 + '<div class="net-row in" style="--i:0"><span class="chip ' + (KVIZ_OPEN ? 'chip--ok' : 'chip--warn') + '">Режим сайта: ' + (KVIZ_OPEN ? '🌍 открыт' : '🔒 закрыт') + '</span><button class="btn btn--ghost btn--sm" type="button" data-action="mode-toggle">' + (KVIZ_OPEN ? 'Закрыть для гостей' : 'Открыть для гостей') + '</button></div>'
-+ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
++ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'submod' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="submod">📨 Модерация</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
 + body + '</div>';
 }
 function mountAdminPanel(){ Music.stop(); }
@@ -2803,6 +2911,7 @@ if (adminUI.tab === 'admins') adminUI.admins = (await KvizAuth.call('admin-list'
 else if (adminUI.tab === 'invites') adminUI.invites = (await KvizAuth.call('invite-list')).invites || [];
 else if (adminUI.tab === 'requests') adminUI.requests = (await KvizAuth.call('request-list')).requests || [];
 else if (adminUI.tab === 'games') adminUI.games = (await KvizAuth.call('games-list')).games || [];
+else if (adminUI.tab === 'submod') adminUI.submissions = (await KvizAuth.call('pack-submission-list')).submissions || [];
 else adminUI.lines = (await KvizAuth.call('audit-read')).lines || [];
 } catch(e){ toast(fbErrText(e), 'err'); }
 render(true);
@@ -2874,7 +2983,7 @@ const opts = [
 ].map(o => '<option value="' + o[0] + '" ' + (lib.sort === o[0] ? 'selected' : '') + '>' + o[1] + '</option>').join('');
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Наборы вопросов 📚</h2><p class="screen-sub in" style="--i:0">У каждого вопроса заполнено поле «Факт / пояснение» — оно показывается после ответа</p>'
 + '<div class="toolbar in" style="--i:1"><input class="input" id="packSearch" placeholder="🔍 Поиск набора…" value="' + esc(lib.search) + '"><select class="select" id="packSort">' + opts + '</select>'
-+ '<button class="btn btn--primary btn--sm" type="button" data-action="new-pack">＋ Новый набор</button><button class="btn btn--ghost btn--sm" type="button" data-action="pick-file">📂 Импорт JSON</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button>'
++ '<button class="btn btn--primary btn--sm" type="button" data-action="new-pack">＋ Новый набор</button><button class="btn btn--ghost btn--sm" type="button" data-action="pick-file">📂 Импорт JSON</button><button class="btn btn--ghost btn--sm" type="button" data-action="my-packs">📨 Мои заявки</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button>'
 + '<div class="seg">' + [['all','Все источники'],['official','Официальные'],['community','Сообщество']].map(o => segBtnHTML(o[0], o[1], lib.source === o[0], 'set-source', 's')).join('') + '</div></div>'
 + '<div class="set-chips in" style="--i:1"><button class="chip chip--pin' + (lib.section === 'all' ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="all">Все разделы</button>' + serverSections.map(sec => '<button class="chip chip--pin' + (lib.section === sec.id ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="' + esc(sec.id) + '">' + sec.emoji + ' ' + esc(sec.name) + '</button>').join('') + '</div>'
 + '<div class="pack-grid" id="packGrid">' + packGridHTML() + '</div></div>';
@@ -2903,7 +3012,9 @@ return '<div class="screen screen--wide"><div class="ed-top in" style="--i:0">'
 + '<div class="ed-title"><input class="emoji-input" data-f="packEmoji" maxlength="2" value="' + esc(p.emoji) + '" aria-label="Эмодзи набора"><input class="input input--title" data-f="packName" maxlength="48" value="' + esc(p.name) + '" placeholder="Название набора" aria-label="Название набора"></div>'
 + '<span class="save-ind" id="saveInd">Сохранено ✓</span><div class="ed-actions">'
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="undo">↶ Отменить</button>'
-+ '<button class="btn btn--ghost btn--sm" type="button" data-action="save-pack">💾 Сохранить</button><button class="btn btn--primary btn--sm" type="button" data-action="play-pack" data-id="' + esc(p.id) + '">▶ Играть</button></div></div>'
++ '<button class="btn btn--ghost btn--sm" type="button" data-action="save-pack">💾 Сохранить</button><button class="btn btn--primary btn--sm" type="button" data-action="play-pack" data-id="' + esc(p.id) + '">▶ Играть</button>'
++ (isAdminNow() ? '' : '<button class="btn btn--ghost btn--sm" type="button" data-action="submit-pack">📨 Отправить на модерацию</button>') + '</div></div>'
++ '<div class="field" style="margin-bottom:14px"><label class="field-label" for="packSection">Раздел набора</label><select class="select" id="packSection" style="max-width:340px">' + sectionsList().map(s => '<option value="' + s.id + '" ' + ((p.section || 'mix') === s.id ? 'selected' : '') + '>' + s.emoji + ' ' + esc(s.name) + '</option>').join('') + '</select></div>'
 + '<div class="editor-grid"><aside class="qlist-wrap card in" style="--i:1"><div class="qlist-tools">'
 + '<input class="input" id="qSearch" placeholder="🔍 Поиск по вопросу и факту…" value="' + esc(editor.search) + '"><select class="select" id="qFilter">' + filterOpts + '</select>'
 + '<button class="btn btn--primary btn--sm btn--block" type="button" data-action="q-add">＋ Добавить вопрос</button>'
@@ -3080,6 +3191,7 @@ if (uiScreen === 'hostLogin') return {key:'hostLogin', html:tplHostLogin(), moun
 if (uiScreen === 'setup') return {key:'setup-' + setup.packId, html:tplSetup(), mount:mountSetup};
 if (uiScreen === 'join') return {key:'join', html:tplJoin(), mount:mountJoin};
 if (uiScreen === 'adminPanel' && hostUnlocked && window.KvizAuth && KvizAuth.me() && KvizAuth.me().role === 'owner') return {key:'admin', html:tplAdminPanel(), mount:mountAdminPanel};
+if (uiScreen === 'myPacks') return {key:'myPacks', html:tplMyPacks()};
 if (uiScreen === 'packs') return {key:'packs', html:tplPacks()};
 if (uiScreen === 'editor' && editor.pack) return {key:'editor-' + editor.pack.id + '-' + editor.qi + '-' + editor.prev, html:tplEditor(), mount:mountEditor};
 return {key:'landing', html:tplLanding()};
@@ -3215,6 +3327,7 @@ if (role === 'host' && room) c.innerHTML = '<button class="chip chip--pin" type=
 else if (role === 'player' && me) c.innerHTML = '<span class="chip">' + esc(me.emoji) + ' ' + esc(me.name) + '</span>';
 else if (uiScreen === 'editor' && editor.pack) c.innerHTML = '<span class="chip">✎ ' + esc(editor.pack.name) + '</span>';
 else if (uiScreen === 'packs') c.innerHTML = '<span class="chip">📚 Наборы вопросов</span>';
+else if (uiScreen === 'myPacks') c.innerHTML = '<span class="chip">📨 Мои заявки</span>';
 else if (uiScreen === 'adminPanel') c.innerHTML = '<span class="chip">🛡 Панель администратора</span>';
 else if (uiScreen === 'hostLogin') c.innerHTML = '<span class="chip chip--warn">🔐 Раздел ведущего</span>';
 else if (uiScreen === 'setup') c.innerHTML = '<span class="chip chip--ok">🔓 ' + esc(window.KvizAuth && KvizAuth.me() ? KvizAuth.me().name : 'Ведущий') + '</span>';
@@ -3583,6 +3696,14 @@ else if (a === 'go-host-admin') { Music.stop(); uiScreen = 'hostLogin'; render(t
 else if (a === 'mode-toggle') openModal({ title: KVIZ_OPEN ? 'Закрыть сайт для гостей?' : 'Открыть сайт для гостей?', text: KVIZ_OPEN ? 'Идущие гостевые игры доиграют, но новые комнаты без пароля станут недоступны.' : 'Любой посетитель сможет создавать комнаты и вести игры без пароля. Серверные наборы останутся для гостей только для чтения, медиа — с квотой 15 файлов / 30 МБ, гостевых комнат — до 20 одновременно.', ok: KVIZ_OPEN ? 'Закрыть' : 'Открыть', danger: KVIZ_OPEN, cb:async () => { try { await KvizAuth.call('set-access-mode', { mode: KVIZ_OPEN ? 'closed' : 'open' }); refreshMode(); render(true); toast('Режим сайта обновлён', 'ok'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'set-section') { lib.section = btn.dataset.s; render(true); }
 else if (a === 'set-source') { lib.source = btn.dataset.s; render(true); }
+else if (a === 'submit-pack') submitPackForReview('');
+else if (a === 'my-packs') { uiScreen = 'myPacks'; Music.stop(); refreshMySubmissions(); }
+else if (a === 'sub-refresh') refreshMySubmissions();
+else if (a === 'sub-resubmit') { const t = id, pid = btn.dataset.pack; openEditor(pid, 0); setTimeout(() => submitPackForReview(t), 150); }
+else if (a === 'sub-check') openModal({ title:'Проверить заявку', html:'<input class="input" id="scTicket" placeholder="SET-XXXX-XXXX" autocapitalize="characters">', ok:'Проверить', cb:async () => { try { const r = await KvizAuth.pub('pack-submission-status', { ticket: byId('scTicket').value }); rememberSubmission(r.ticket, r.name, null); const i = mySubmissions.findIndex(x => x.ticket === r.ticket); if (i >= 0){ mySubmissions[i].status = r.status; mySubmissions[i].note = r.note || ''; mySubmissions[i].section = r.section; saveMySubmissions(); } uiScreen = 'myPacks'; Music.stop(); render(true); } catch(e){ toast('Заявка не найдена: проверьте номер', 'err'); } } });
+else if (a === 'submod-preview') { const s = (adminUI.submissions || []).find(x => x.id === id); if (s) openModal({ title: s.name, wide:true, html:'<pre class="diag-rules" style="max-height:60vh;overflow:auto">' + esc(JSON.stringify(s.pack, null, 1)) + '</pre>', ok:'Закрыть' }); }
+else if (a === 'submod-approve') { const s = (adminUI.submissions || []).find(x => x.id === id); if (!s) return; const opts = sectionsList().map(x => '<option value="' + x.id + '" ' + (x.id === (s.section || 'mix') ? 'selected' : '') + '>' + x.emoji + ' ' + esc(x.name) + '</option>').join(''); openModal({ title:'Одобрить «' + s.name + '»', html:'<label class="field-label">Раздел публикации</label><select class="select" id="apSection">' + opts + '</select><input class="input" id="apNote" placeholder="Комментарий автору (необязательно)" maxlength="300" style="margin-top:8px">', ok:'Опубликовать', cb:async () => { try { await KvizAuth.call('pack-submission-decide', { id, decision:'approve', section: byId('apSection').value, note: byId('apNote').value }); toast('Набор опубликован', 'ok'); adminLoad(); } catch(e){ toast(fbErrText(e), 'err'); } } }); }
+else if (a === 'submod-reject') openModal({ title:'Вернуть на доработку', html:'<p>Набор не удаляется: автор увидит комментарий, исправит и отправит повторно под тем же номером.</p><textarea class="textarea" id="rjNote" maxlength="300" placeholder="Что исправить (обязательно)"></textarea>', ok:'Вернуть', danger:true, cb:async () => { const n = byId('rjNote').value.trim(); if (!n) { toast('Укажите причину', 'err'); return; } try { await KvizAuth.call('pack-submission-decide', { id, decision:'reject', note: n }); toast('Возвращено автору', 'info'); adminLoad(); } catch(e){ toast(fbErrText(e), 'err'); } } });
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
@@ -3601,6 +3722,7 @@ else if (t.id === 'mediaFile') { const f = t.files && t.files[0]; t.value = ''; 
 else if (t.id === 'bgmFile') { BgMusic.addFiles(t.files); t.value = ''; }
 else if (t.id === 'packSort') { lib.sort = t.value; const g = byId('packGrid'); if (g) g.innerHTML = packGridHTML(); }
 else if (t.id === 'qFilter') { editor.filter = t.value; renderQList(); }
+else if (t.id === 'packSection') { editor.pack.section = t.value; markDirty(); }
 else if (t.classList.contains('qcheck')) { const i = Number(t.dataset.qi); if (t.checked) editor.sel.add(i); else editor.sel.delete(i); syncBulk(); }
 else if (t.dataset.f === 'correct') { pushUndo(); eq().correct = Number(t.value); saveEditor(true); render(true); }
 });
@@ -3678,6 +3800,7 @@ subscribeServerPacks();
 refreshMode();
 BgMusic.init();
 loadCustomPacks();
+loadMySubmissions();
 initFestive();
 await Media.ready;
 await seedDemoPack();
