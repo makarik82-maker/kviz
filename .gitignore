@@ -1,3 +1,6 @@
 node_modules/
 data/*
 *.bak
+!data/packs.json
+!data/packs-seed.json
+!data/sections.json
