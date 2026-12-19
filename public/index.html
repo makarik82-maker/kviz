@@ -855,14 +855,15 @@ const code = String((e && (e.code || e.message)) || e || '');
 if (/permission|denied/i.test(code)) return 'Сервер отклонил операцию: нет прав. Войдите как ведущий заново.';
 if (/timeout/i.test(code)) return 'Сервер не отвечает (таймаут). Проверьте, что сервер запущен.';
 if (/network|unavailable|disconnect|closed/i.test(code)) return 'Нет связи с сервером. Проверьте интернет и адрес сервера.';
+if (/too_many_pending/i.test(code)) return 'Слишком много незавершённых заявок (максимум 5). Дождитесь проверки.';
 if (/rate/i.test(code)) return 'Слишком много запросов — подождите немного.';
 if (/busy/i.test(code)) return 'Сервер занят: слишком много комнат. Попробуйте позже.';
-if (/quota/i.test(code)) return 'Лимит гостевых медиа исчерпан (15 файлов / 30 МБ).';
-if (/mode/i.test(code)) return 'Сайт закрыт для гостевых игр — нужен вход администратора.';
 if (/bad_pack/i.test(code)) return 'Набор не прошёл проверку: 5–60 вопросов, у каждого текст, 2–6 ответов и отмеченный правильный.';
 if (/note_required/i.test(code)) return 'Укажите комментарий — без него вернуть набор нельзя.';
-if (/too_many_pending/i.test(code)) return 'Слишком много незавершённых заявок (максимум 5). Дождитесь проверки.';
 if (/media_quota|media_too_big|bad_media/i.test(code)) return 'Лимит медиа: до 10 файлов / 20 МБ в час, файл до 4 МБ.';
+if (/quota/i.test(code)) return 'Лимит гостевых медиа исчерпан (15 файлов / 30 МБ).';
+if (/mode/i.test(code)) return 'Сайт закрыт для гостевых игр — нужен вход администратора.';
+if (/not_found/i.test(code)) return 'Не найдено: проверьте номер заявки или PIN.';
 return 'Ошибка сервера: ' + code;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1353,7 +1354,7 @@ ensurePackMedia(p).then(() => fbDb.ref('kviz/packs/' + p.id).set(serverPackOf(p)
 function subscribeServerPacks(){
 if (packsRef) { try { packsRef.off(); } catch(e){} packsRef = null; }
 if (sectionsRef) { try { sectionsRef.off(); } catch(e){} sectionsRef = null; }
-if (netMode !== 'firebase' || !fbDb || !isAdminNow()) { serverPacks = []; serverSections = []; return; }
+if (netMode !== 'firebase' || !fbDb || !(window.KvizAuth && KvizAuth.isHost())) { serverPacks = []; serverSections = []; return; }
 packsRef = fbDb.ref('kviz/packs');
 packsRef.on('value', s => {
 const v = s.val() || {};
@@ -1381,6 +1382,7 @@ ensurePackMedia(p).then(() => fbDb.ref('kviz/packs/' + p.id).set(serverPackOf(p)
 /* ==================== МОДЕРАЦИЯ НАБОРОВ ==================== */
 const K_SUBS = 'kviz:mySubmissions';
 let mySubmissions = [];
+let submitBusy = false;
 const SECTIONS_FALLBACK = [
 {id:'history',name:'История и события',emoji:'🏛️'},{id:'cities',name:'Города и краеведение',emoji:'🏙️'},
 {id:'cinema',name:'Кино и сериалы',emoji:'🎬'},{id:'music',name:'Музыка и песни',emoji:'🎵'},
@@ -1408,13 +1410,14 @@ if (!r || !r.id || /^sm[a-f0-9]{8}$/.test(r.id)) continue;
 const data = await Media.get(r.id);
 if (!data) { q[slot] = null; continue; }
 const res = await KvizAuth.pub('submit-media', { data, mime: r.mime || '', name: r.name || 'файл', size: r.size || data.length });
-q[slot] = { id: res.id, name: r.name || 'файл', mime: r.mime || '', size: r.size || 0 };
+q[slot] = { id: res.mediaId, name: r.name || 'файл', mime: r.mime || '', size: r.size || 0 };
 }
 }
 function submitPackForReview(resubmitTicket){
-if (!editor.pack) return;
+if (!editor.pack || submitBusy) return;
 saveEditor(true);
 const p = clone(editor.pack);
+const localId = editor.pack.id;
 if (p.questions.length < 5) { toast('Для модерации нужно минимум 5 вопросов', 'err'); return; }
 if (p.questions.length > 60) { toast('Для модерации максимум 60 вопросов', 'err'); return; }
 const errs = packErrors(p);
@@ -1428,26 +1431,53 @@ html:'<p>Набор уйдёт владельцу на проверку. Пос�
 + '<input class="input" id="sbContact" placeholder="Контакт для связи (email или @telegram)" maxlength="64" style="margin-top:8px">'
 + '<label class="switch-row" style="margin-top:12px"><input type="checkbox" id="sbRights"><span class="switch"></span><span>Я автор вопросов или имею права на их использование</span></label>',
 ok:'Отправить', cb:async () => {
+if (submitBusy) return;
 if (!byId('sbRights').checked) { toast('Подтвердите права на вопросы', 'err'); return; }
 const author = byId('sbAuthor').value.trim(), contact = byId('sbContact').value.trim();
 if (author.length < 2 || !contact) { toast('Укажите имя и контакт', 'err'); return; }
-try {
+const section = byId('sbSection').value;
+submitBusy = true;
 toast('Выгружаем медиа и отправляем…', 'info');
+try {
 await uploadSubmissionMedia(p);
-const r = await KvizAuth.pub('pack-submit', { pack: p, section: byId('sbSection').value, authorName: author, contact, ticket: resubmitTicket || '' });
-rememberSubmission(r.ticket, p.name, editor.pack.id);
-openModal({ title:'Заявка отправлена', html:'<p>Сохраните номер заявки — по нему проверяется статус и возвращается набор на доработку:</p><pre class="diag-rules">' + esc(r.ticket) + '</pre><p class="hint">Раздел «Мои заявки» хранит номера на этом устройстве.</p>', ok:'Копировать номер', cb:() => copyText(r.ticket, 'Номер заявки скопирован') });
+const r = await KvizAuth.pub('pack-submit', { pack: p, section, authorName: author, contact, ticket: resubmitTicket || '' });
+rememberSubmission(r.ticket, p.name, localId);
+const i = mySubmissions.findIndex(x => x.ticket === r.ticket);
+if (i >= 0){ mySubmissions[i].section = section; mySubmissions[i].status = 'pending'; mySubmissions[i].note = ''; saveMySubmissions(); }
+openModal({ title:'✅ Заявка отправлена', wide:true,
+html:'<p>Перепишите или скопируйте номер заявки — по нему проверяется статус и возвращается набор на доработку:</p>'
++ '<pre class="diag-rules" style="font-size:1.15rem;text-align:center;letter-spacing:.06em">' + esc(r.ticket) + '</pre>'
++ '<p class="hint">Номер также сохранён в разделе «Мои заявки» на этом устройстве.</p>',
+ok:'⧉ Копировать номер', cancel:'Закрыть', cb:() => copyText(r.ticket, 'Номер заявки скопирован') });
+AudioFX.play('correct');
 } catch(e){ toast(fbErrText(e), 'err'); }
+finally { submitBusy = false; }
 }});
 }
 async function refreshMySubmissions(){
+try {
+const r = await KvizAuth.pub('pack-submission-mine', {});
+(r.submissions || []).forEach(s => {
+const i = mySubmissions.findIndex(x => x.ticket === s.ticket);
+const rec = { ticket: s.ticket, name: s.name, status: s.status, note: s.note || '', section: s.section, updatedAt: s.updatedAt, packId: s.packId || null };
+if (i >= 0) mySubmissions[i] = Object.assign({}, mySubmissions[i], rec);
+else mySubmissions.unshift(Object.assign({ packLocalId: null }, rec));
+});
+} catch(e){}
 for (const s of mySubmissions){
 try {
 const r = await KvizAuth.pub('pack-submission-status', { ticket: s.ticket });
 s.status = r.status; s.note = r.note || ''; s.name = r.name; s.section = r.section; s.updatedAt = r.updatedAt; s.packId = r.packId || null;
 } catch(e){ s.status = 'missing'; }
 }
+mySubmissions.sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 saveMySubmissions(); render(true);
+}
+function maybeGuestForLibrary(){
+if (netMode !== 'firebase') return;
+if (window.KvizAuth && KvizAuth.isHost()) { subscribeServerPacks(); return; }
+if (!KVIZ_OPEN) return;
+KvizAuth.guestLogin().then(() => { subscribeServerPacks(); render(true); }).catch(() => {});
 }
 function tplMyPacks(){
 const rows = mySubmissions.map(s => {
@@ -1464,7 +1494,7 @@ return '<div class="card pcard"><div class="pcard-head"><div class="pcard-emoji"
 + '</div></div>';
 }).join('');
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Мои заявки 📨</h2>'
-+ '<p class="screen-sub in" style="--i:0">Наборы, отправленные на модерацию с этого устройства</p>'
++ '<p class="screen-sub in" style="--i:0">Заявки с этого устройства и с вашего IP-адреса. Нажмите «Обновить статусы»</p>'
 + '<div class="toolbar in" style="--i:1"><button class="btn btn--primary btn--sm" type="button" data-action="sub-refresh">🔄 Обновить статусы</button>'
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="sub-check">🔎 Проверить по номеру</button>'
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="back-packs">← К наборам</button></div>'
@@ -2986,6 +3016,7 @@ return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:
 + '<button class="btn btn--primary btn--sm" type="button" data-action="new-pack">＋ Новый набор</button><button class="btn btn--ghost btn--sm" type="button" data-action="pick-file">📂 Импорт JSON</button><button class="btn btn--ghost btn--sm" type="button" data-action="my-packs">📨 Мои заявки</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button>'
 + '<div class="seg">' + [['all','Все источники'],['official','Официальные'],['community','Сообщество']].map(o => segBtnHTML(o[0], o[1], lib.source === o[0], 'set-source', 's')).join('') + '</div></div>'
 + '<div class="set-chips in" style="--i:1"><button class="chip chip--pin' + (lib.section === 'all' ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="all">Все разделы</button>' + serverSections.map(sec => '<button class="chip chip--pin' + (lib.section === sec.id ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="' + esc(sec.id) + '">' + sec.emoji + ' ' + esc(sec.name) + '</button>').join('') + '</div>'
++ (!(window.KvizAuth && KvizAuth.isHost()) ? '<p class="hint" style="margin:.2rem 0 .8rem">Показаны наборы этого устройства. Опубликованные наборы сервера видны ведущему — в открытом режиме вход без пароля: нажмите «Я ведущий» на главной.</p>' : '')
 + '<div class="pack-grid" id="packGrid">' + packGridHTML() + '</div></div>';
 }
 function packGridHTML(){
@@ -3602,7 +3633,7 @@ if (p) { const show = p.type === 'password'; p.type = show ? 'text' : 'password'
 }
 else if (a === 'lock-host') lockHost();
 else if (a === 'go-player') { uiScreen = 'join'; render(true); }
-else if (a === 'go-packs') { if (uiScreen === 'editor') saveEditor(true); uiScreen = 'packs'; Music.stop(); render(true); }
+else if (a === 'go-packs') { if (uiScreen === 'editor') saveEditor(true); uiScreen = 'packs'; Music.stop(); render(true); maybeGuestForLibrary(); }
 else if (a === 'back-packs') { saveEditor(true); uiScreen = 'packs'; Music.stop(); render(true); }
 else if (a === 'back-home') { if (uiScreen === 'editor') saveEditor(true); uiScreen = 'landing'; Music.stop(); render(true); }
 else if (a === 'set-time') { setup.time = Number(btn.dataset.t); btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn)); }
