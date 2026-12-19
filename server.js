@@ -561,6 +561,7 @@ function allowed(conn, op, parts, value){
     return true;
   }
   if (op === 'get' || op === 'sub'){
+    if (siteConfig.accessMode === 'open' && (section === 'packs' || section === 'sections')) return true;
     if (section === 'rooms') return parts.length === 4 && parts[3] === 'state';
     if (section === 'media') return parts.length === 3;
     if (section === 'bgm') return parts.length >= 2;
