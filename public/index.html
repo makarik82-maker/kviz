@@ -3274,7 +3274,7 @@ const s = sortedPlayers(), last = room.qIndex + 1 >= packLen();
 const rows = s.map((p,i) => boardRowHTML(p,i,isHost)).join('');
 const foot = isHost
 ? '<div class="center-cta" style="flex-direction:column;gap:.6rem"><span class="chip" id="autoChipB" ' + (room.auto ? '' : 'hidden') + '></span><button class="btn btn--primary btn--big" type="button" data-action="next-q">' + (last ? 'Показать финал 🏆' : 'Следующий вопрос →') + '</button></div>'
-: '<div class="center-cta" style="flex-direction:column;align-items:center;gap:.6rem"><span class="chip chip--vio">Ваше место: #' + myPlace() + '</span><span class="hint">Ждём ведущего…</span></div>';
+: '<div class="center-cta" style="flex-direction:column;align-items:center;gap:.6rem"><span class="chip chip--vio">Ваше место: #' + myPlace() + '</span>' + (room.auto && room.boardUntil ? '<span class="chip chip--vio" id="autoChipPB">⏭</span>' : '<span class="hint">Ждём ведущего…</span>') + '</div>';
 return '<div class="screen screen--narrow" style="max-width:680px"><h2 class="screen-title in" style="--i:0">Таблица лидеров 🏆</h2><p class="screen-sub in" style="--i:0">После вопроса ' + (room.qIndex+1) + ' из ' + packLen() + '</p><div class="board">' + rows + '</div>' + foot + '</div>';
 }
 function tplHostFinal(){
@@ -3311,7 +3311,8 @@ return '<div class="screen screen--narrow">' + aImgHTML(q,0)
 + '<div class="result-panel ' + (ok ? 'ok' : 'bad') + ' in" style="--i:1"><div class="res-icon">' + (ok ? '🎯' : (no ? '⏰' : '💥')) + '</div><div class="res-title">' + (ok ? 'В точку!' : (no ? 'Не успели ответить' : 'Не в этот раз')) + '</div>'
 + (ok ? '<div class="res-points">+' + p.lastDelta + '</div>' : '') + streak
 + '<div class="res-correct">Правильный ответ: <span class="suit-mini" style="' + suitStyle(rc) + '">' + suitShape(rc) + '</span> <b>' + esc(q.options[rc]) + '</b></div></div>'
-+ factHTML(q,2, room.revealInfo ? room.revealInfo.fact : null) + '<p class="hint in" style="--i:3;text-align:center;margin-top:1.1rem">Ждём ведущего…</p></div>';
++ factHTML(q,2, room.revealInfo ? room.revealInfo.fact : null)
++ (room.auto && room.revealUntil ? '<div class="center-cta in" style="--i:3;margin-top:1.1rem"><span class="chip chip--vio" id="autoChipP">⏭</span></div>' : '<p class="hint in" style="--i:3;text-align:center;margin-top:1.1rem">Ждём ведущего…</p>') + '</div>';
 }
 function tplPlayerFinal(){
 const s = sortedPlayers(), pl = myPlace(), p = room.players[me.id] || {score:0};
@@ -3564,10 +3565,18 @@ if (num) { num.textContent = sec; num.style.color = sec <= 5 ? '#E30613' : ''; }
 if (wrap) wrap.classList.toggle('low', sec <= 5);
 if (sec !== lastTickSec) { lastTickSec = sec; if (sec <= 5 && sec >= 1) AudioFX.play('tick'); }
 }
+const secR = Math.max(0, Math.ceil((room.revealUntil - now) / 1000));
+const secB = Math.max(0, Math.ceil((room.boardUntil - now) / 1000));
+const labelR = shouldShowBoard() ? 'Таблица лидеров' : 'Следующий вопрос';
+const labelB = room.qIndex + 1 >= packLen() ? 'Финал' : 'Следующий вопрос';
 const acR = byId('autoChipR');
-if (acR && room.auto && room.phase === 'reveal' && room.revealUntil) acR.textContent = '⏭ Следующий вопрос через ' + Math.max(0, Math.ceil((room.revealUntil - now) / 1000)) + ' с';
+if (acR && room.auto && room.phase === 'reveal' && room.revealUntil) acR.textContent = '⏭ ' + labelR + ' через ' + secR + ' с';
 const acB = byId('autoChipB');
-if (acB && room.auto && room.phase === 'leaderboard' && room.boardUntil) acB.textContent = '⏭ Дальше через ' + Math.max(0, Math.ceil((room.boardUntil - now) / 1000)) + ' с';
+if (acB && room.auto && room.phase === 'leaderboard' && room.boardUntil) acB.textContent = '⏭ ' + labelB + ' через ' + secB + ' с';
+const acP = byId('autoChipP');
+if (acP && room.auto && room.phase === 'reveal' && room.revealUntil) acP.textContent = '⏭ ' + labelR + ' через ' + secR + ' с';
+const acPB = byId('autoChipPB');
+if (acPB && room.auto && room.phase === 'leaderboard' && room.boardUntil) acPB.textContent = '⏭ ' + labelB + ' через ' + secB + ' с';
 }
 let lastFrame = performance.now();
 function loop(t){
