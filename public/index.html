@@ -9,6 +9,25 @@
 <meta http-equiv="Expires" content="0">
 <meta name="description" content="Квизоскоп — новогодняя викторина: онлайн-комнаты на своём сервере, вход по QR, наборы вопросов с фактами, картинки и музыка MP3.">
 <title>Квизоскоп — новогодняя викторина</title>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Квизоскоп">
+<meta property="og:title" content="Квизоскоп — новогодняя онлайн-викторина для компании">
+<meta property="og:description" content="Ведущий создаёт комнату, игроки заходят по QR-коду с телефона. Наборы вопросов с фактами, картинки и музыкальные раунды MP3. Авторежим, таблица лидеров, пьедестал.">
+<meta property="og:url" content="https://kvizoskop.ru/">
+<meta property="og:image" content="https://kvizoskop.ru/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<!-- Yandex.Metrica counter -->
+<script type="text/javascript">
+(function(m,e,t,v,i,a,s){m[v]=m[v]||function(){(m[v].a=m[v].a||[]).push(arguments)};
+m[v].l=1*new Date();a=e.createElement(t);a.async=1;a.charset='utf-8';a.src=i;
+s=e.getElementsByTagName(t)[0];s.parentNode.insertBefore(a,s)})
+(window, document, 'script', 'ym', 'https://mc.yandex.ru/metrika/tag.js?id=99999999');
+ym(99999999, 'init', { clickmap:true, webvisor:true, accurateTrackBounce:true, trackLinks:true });
+</script>
+<noscript><div><img src="https://mc.yandex.ru/watch/99999999" style="position:absolute; left:-9999px;" alt=""></div></noscript>
+<!-- /Yandex.Metrica counter -->
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -583,6 +602,8 @@ const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' МБ' : Math.max
 const RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const BUILD = '2026-12-03-midi-fb-sound-fix';
+const YM_ID = 99999999; /* ← замените на номер вашего счётчика Метрики */
+function ymGoal(g){ try { if (window.ym && YM_ID !== 99999999) window.ym(YM_ID, 'reachGoal', g); } catch(e){} }
 const K_ROOM='kviz:room', K_BUS='kviz:bus', K_MUTE='kviz:muted', K_LPIN='kviz:lastPin', K_LNAME='kviz:lastName',
 K_FBCFG='kviz:fbconfig', K_PACKS='kviz:customPacks', K_VOL='kviz:vol', K_SEED='kviz:seed-media-3', K_HOK='kviz:hostok';
 const S_ME='kviz:me', S_HOST='kviz:host';
@@ -1455,6 +1476,7 @@ html:'<p>Перепишите или скопируйте номер заявк�
 + '<p class="hint">Номер также сохранён в разделе «Мои заявки» на этом устройстве.</p>',
 ok:'⧉ Копировать номер', cancel:'Закрыть', cb:() => copyText(r.ticket, 'Номер заявки скопирован') });
 AudioFX.play('correct');
+ymGoal('pack_submitted');
 } catch(e){ toast(fbErrText(e), 'err'); }
 finally { submitBusy = false; }
 }});
@@ -2164,6 +2186,7 @@ uiScreen = 'setup';
 render(true);
 Confetti.burst(innerWidth/2, innerHeight*.3, 60);
 toast('Доступ открыт: ' + (KvizAuth.me() ? KvizAuth.me().name : login), 'ok');
+ymGoal('host_login');
 } catch(e) {
 const code = String(e && e.code || e && e.message || e);
 err.textContent = /RATE/i.test(code) ? 'Слишком много попыток. Подождите 10 минут.'
@@ -2251,6 +2274,7 @@ save();
 if (setup.bots > 0) addBots(setup.bots, true);
 render(true);
 toast('Комната создана! PIN: ' + pin, 'ok');
+ymGoal('room_created');
 }
 function addBots(n, silent){
 if (playersArr().length >= 24) { toast('Достаточно игроков', 'info'); return; }
@@ -2964,18 +2988,28 @@ const facts = allPacks().reduce((s,p) => s + packFactCount(p), 0);
 const note = netMode === 'firebase'
 ? 'Игроки заходят по PIN или сканируют QR-код с экрана ведущего — пароль им не нужен.'
 : 'Без связи с сервером игра работает между вкладками одного браузера.';
-const hostBadge = hostUnlocked ? '<span class="badge badge--ok">доступ открыт</span>' : (KVIZ_OPEN ? '<span class="badge badge--ok">открытый режим</span>' : '<span class="badge badge--warn">по паролю</span>');return '<div class="screen screen--narrow" style="max-width:760px">'
+const hostBadge = hostUnlocked ? '<span class="badge badge--ok">доступ открыт</span>' : (KVIZ_OPEN ? '<span class="badge badge--ok">открытый режим</span>' : '<span class="badge badge--warn">по паролю</span>');
+const demoBtn = KVIZ_OPEN
+? '<button class="btn btn--primary btn--big" type="button" data-action="go-host">▶ Провести демо-игру — бесплатно</button>'
+: '<button class="btn btn--primary btn--big" type="button" data-action="request-open">💼 Запросить доступ к проведению</button>';
+return '<div class="screen" style="max-width:860px">'
 + '<div class="hero in" style="--i:0"><h1 class="hero-title">КВИЗОСКОП</h1>'
-+ '<p class="hero-tag">Новогодняя викторина: вход по QR-коду, готовые тематические наборы, картинки и музыкальные раунды MP3.</p>'
-+ '<div class="net-row" style="margin-top:1rem"><span class="chip chip--fest">🎄 Новогодний выпуск ❄</span></div>'
++ '<p class="hero-tag">Новогодняя викторина для компании и друзей: ведущий создаёт комнату, игроки заходят по QR-коду с телефона — без установок и регистраций. Наборы вопросов с фактами, картинками и музыкальными раундами MP3.</p>'
++ '<div class="net-row" style="margin-top:1rem"><span class="chip chip--fest">🎄 Новогодний выпуск ❄</span><span class="chip chip--vio">💼 Подходит для корпоратива</span></div>'
++ '<div class="net-row" style="margin-top:1rem">' + demoBtn + '</div>'
 + '<div class="hero-suits" aria-hidden="true"><span>▲</span><span>◆</span><span>●</span><span>■</span></div></div>'
 + '<div class="roles">'
 + '<button class="role-card role-card--host in" style="--i:1" data-action="go-host" type="button"><span class="rc-arrow">→</span><div class="rc-icon">🎤</div><div class="rc-title">Я ведущий ' + hostBadge + '</div><div class="rc-text">Создать комнату, показать QR-код и вести игру на большом экране</div></button>'
 + '<button class="role-card role-card--player in" style="--i:2" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">🎮</div><div class="rc-title">Я игрок</div><div class="rc-text">Отсканировать QR или ввести PIN с телефона, планшета, компьютера</div></button></div>'
-+ '<button class="role-card role-card--lib in" style="--i:3" data-action="go-packs" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📚</div><div><div class="rc-title">Наборы вопросов</div><div class="rc-text">' + total + ' наборов · ' + qs + ' вопросов · 💡 ' + facts + ' фактов-пояснений после ответа</div></div></button>'
-+ '<div class="steps in" style="--i:4"><div class="step"><span class="st-num">1</span>Ведущий создаёт комнату</div><div class="step"><span class="st-num">2</span>Игроки сканируют QR-код</div><div class="step"><span class="st-num">3</span>Отвечайте и читайте факты!</div></div>'
++ '<div class="steps in" style="--i:3"><div class="step"><span class="st-num">1</span>Ведущий создаёт комнату</div><div class="step"><span class="st-num">2</span>Игроки сканируют QR-код</div><div class="step"><span class="st-num">3</span>Отвечайте и читайте факты!</div></div>'
++ '<div class="lobby-cols in" style="--i:4;margin-top:16px"><div class="card players-box"><h3 style="margin-bottom:.8rem">Что внутри</h3><div class="set-chips" style="margin:0"><span class="chip">📚 ' + total + ' наборов · ' + qs + ' вопросов</span><span class="chip">💡 ' + facts + ' фактов после ответов</span><span class="chip">🖼 Картинки вопросов и ответов</span><span class="chip">🎵 MP3-раунды и MIDI-музыка</span><span class="chip">🤖 Авторежим ведения</span><span class="chip">🏆 Таблица лидеров и пьедестал</span><span class="chip">👥 До 24 игроков в комнате</span></div></div>'
++ '<div class="card side-box"><h3>Корпоративам и школам</h3><p class="hint" style="margin-bottom:.8rem">Подготовим набор под вашу компанию: история, продукты, внутренние шутки. Доступ ведущего выдаёт владелец по приглашению.</p>'
++ '<button class="btn btn--ghost btn--sm btn--block" type="button" data-action="request-open">📨 Запросить доступ</button>'
++ '<button class="btn btn--ghost btn--sm btn--block" style="margin-top:6px" type="button" data-action="go-packs">📚 Смотреть наборы вопросов</button>'
++ '<p class="hint" style="margin-top:.7rem;text-align:center">Связь: makarik82@yandex.ru</p></div></div>'
 + '<div class="net-row in" style="--i:5">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
-+ '<p class="foot-note in" style="--i:6">' + note + '</p></div>';
++ '<p class="foot-note in" style="--i:6">' + note + '</p>'
++ '<p class="foot-note">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop.ru</p></div>';
 }
 function tplHostLogin(){
 return '<div class="screen screen--narrow" style="max-width:470px">'
@@ -3472,6 +3506,7 @@ else AudioFX.play('wrong');
 function mountBoard(){ Music.stop(); AudioFX.play('whoosh'); }
 function mountFinal(){
 Music.stop(); AudioFX.play('fanfare'); Confetti.rain(150);
+ymGoal('game_finished');
 setTimeout(() => Confetti.burst(innerWidth*.3, innerHeight*.35, 70), 350);
 setTimeout(() => Confetti.burst(innerWidth*.7, innerHeight*.35, 70), 650);
 }
@@ -3780,8 +3815,8 @@ else if (a === 'admin-reset') openModal({ title:'Сбросить пароль '
 else if (a === 'admin-del') openModal({ title:'Удалить администратора ' + id + '?', text:'Доступ будет отозван немедленно; уже идущие игры не прервутся.', ok:'Удалить', danger:true, cb:async () => { try { await KvizAuth.call('admin-delete', { login: id }); toast('Администратор удалён', 'ok'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'invite-create') KvizAuth.call('invite-create').then(r => { openModal({ title:'Приглашение создано', html:'<p>Передайте этот код человеку — на сайте он выберет «Активировать приглашение»:</p><pre class="diag-rules">' + esc(r.invite.code) + '</pre><p class="hint">Одноразовое, действует 7 дней.</p>', ok:'Копировать', cb:() => copyText(r.invite.code, 'Код скопирован') }); if (adminUI.tab === 'invites') adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'invite-revoke') KvizAuth.call('invite-revoke', { code: id }).then(() => { toast('Приглашение отозвано', 'ok'); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
-else if (a === 'invite-open') openModal({ title:'Активировать приглашение', html:'<input class="input" id="ivCode" placeholder="Код KVIZ-XXXX-XXXX" autocapitalize="characters"><input class="input" id="ivLogin" placeholder="Ваш логин (латиница)" style="margin-top:8px" autocapitalize="none"><input class="input" id="ivName" placeholder="Имя для отображения" style="margin-top:8px"><input class="input" id="ivPass" type="password" placeholder="Пароль (минимум 8 символов)" style="margin-top:8px"><input class="input" id="ivPass2" type="password" placeholder="Повторите пароль" style="margin-top:8px">', ok:'Создать аккаунт и войти', cb:async () => { const p1 = byId('ivPass').value, p2 = byId('ivPass2').value; if (p1 !== p2) { toast('Пароли не совпадают', 'err'); return; } try { await KvizAuth.redeemInvite(byId('ivCode').value, byId('ivLogin').value, byId('ivName').value, p1); hostUnlocked = true; store.sset(K_HOK, '1'); subscribeServerPacks(); uiScreen = 'setup'; render(true); Confetti.burst(innerWidth/2, innerHeight*.3, 60); toast('Доступ открыт — добро пожаловать!', 'ok'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
-else if (a === 'request-open') openModal({ title:'Запросить доступ', html:'<p>Оставьте заявку: владелец рассмотрит её и передаст вам пригласительный код.</p><input class="input" id="rqName" placeholder="Ваше имя" maxlength="24"><input class="input" id="rqContact" placeholder="Контакт для связи (email или @telegram)" maxlength="64" style="margin-top:8px"><textarea class="textarea" id="rqComment" placeholder="Пара слов о себе (необязательно)" maxlength="200" style="margin-top:8px"></textarea>', ok:'Отправить заявку', cb:async () => { try { const r = await KvizAuth.pub('request-create', { name: byId('rqName').value, contact: byId('rqContact').value, comment: byId('rqComment').value }); openModal({ title:'Заявка отправлена', html:'<p>Сохраните номер — по нему проверяется статус и выдаётся приглашение:</p><pre class="diag-rules">' + esc(r.ticket) + '</pre><p class="hint">Кнопка «Проверить заявку» есть на экране входа.</p>', ok:'Копировать номер', cb:() => copyText(r.ticket, 'Номер заявки скопирован') }); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'invite-open') openModal({ title:'Активировать приглашение', html:'<input class="input" id="ivCode" placeholder="Код KVIZ-XXXX-XXXX" autocapitalize="characters"><input class="input" id="ivLogin" placeholder="Ваш логин (латиница)" style="margin-top:8px" autocapitalize="none"><input class="input" id="ivName" placeholder="Имя для отображения" style="margin-top:8px"><input class="input" id="ivPass" type="password" placeholder="Пароль (минимум 8 символов)" style="margin-top:8px"><input class="input" id="ivPass2" type="password" placeholder="Повторите пароль" style="margin-top:8px">', ok:'Создать аккаунт и войти', cb:async () => { const p1 = byId('ivPass').value, p2 = byId('ivPass2').value; if (p1 !== p2) { toast('Пароли не совпадают', 'err'); return; } try { await KvizAuth.redeemInvite(byId('ivCode').value, byId('ivLogin').value, byId('ivName').value, p1); hostUnlocked = true; store.sset(K_HOK, '1'); subscribeServerPacks(); uiScreen = 'setup'; render(true); Confetti.burst(innerWidth/2, innerHeight*.3, 60); toast('Доступ открыт — добро пожаловать!', 'ok'); ymGoal('invite_activated'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'request-open') openModal({ title:'Запросить доступ', html:'<p>Оставьте заявку: владелец рассмотрит её и передаст вам пригласительный код.</p><input class="input" id="rqName" placeholder="Ваше имя" maxlength="24"><input class="input" id="rqContact" placeholder="Контакт для связи (email или @telegram)" maxlength="64" style="margin-top:8px"><textarea class="textarea" id="rqComment" placeholder="Пара слов о себе (необязательно)" maxlength="200" style="margin-top:8px"></textarea>', ok:'Отправить заявку', cb:async () => { try { const r = await KvizAuth.pub('request-create', { name: byId('rqName').value, contact: byId('rqContact').value, comment: byId('rqComment').value }); openModal({ title:'Заявка отправлена', html:'<p>Сохраните номер — по нему проверяется статус и выдаётся приглашение:</p><pre class="diag-rules">' + esc(r.ticket) + '</pre><p class="hint">Кнопка «Проверить заявку» есть на экране входа.</p>', ok:'Копировать номер', cb:() => copyText(r.ticket, 'Номер заявки скопирован'), ymGoal('access_requested'); }); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'request-check') openModal({ title:'Проверить заявку', html:'<input class="input" id="rqTicket" placeholder="Номер заявки REQ-XXXX-XXXX" autocapitalize="characters">', ok:'Проверить', cb:async () => { try { const r = await KvizAuth.pub('request-status', { ticket: byId('rqTicket').value }); const txt = r.status === 'pending' ? 'Заявка на рассмотрении. Ожидайте решения владельца.' : r.status === 'rejected' ? 'Заявка отклонена.' : 'Заявка одобрена! Ваш пригласительный код:'; const hasCode = r.status === 'approved' && r.inviteCode && !r.inviteUsed; openModal({ title:'Статус заявки', html:'<p>' + txt + '</p>' + (r.status === 'approved' && r.inviteCode ? '<pre class="diag-rules">' + esc(r.inviteCode) + '</pre><p class="hint">' + (r.inviteUsed ? 'Приглашение уже использовано.' : 'Введите этот код в форме «Активировать приглашение» на экране входа.') + '</p>' : ''), ok: hasCode ? 'Копировать код' : 'Закрыть', cb: hasCode ? () => copyText(r.inviteCode, 'Код скопирован') : null }); } catch(e){ toast('Заявка не найдена: проверьте номер', 'err'); } } });
 else if (a === 'request-approve') KvizAuth.call('request-decide', { id, decision: 'approve' }).then(r => { openModal({ title:'Заявка одобрена', html:'<p>Передайте заявителю пригласительный код (он также увидит его при проверке номера заявки):</p><pre class="diag-rules">' + esc(r.inviteCode) + '</pre>', ok:'Копировать', cb:() => copyText(r.inviteCode, 'Код скопирован') }); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'request-reject') openModal({ title:'Отклонить заявку?', text:'Заявитель увидит статус «отклонена» при проверке номера заявки.', ok:'Отклонить', danger:true, cb:async () => { try { await KvizAuth.call('request-decide', { id, decision: 'reject' }); toast('Заявка отклонена', 'info'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
