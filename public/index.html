@@ -2251,9 +2251,16 @@ if (netMode === 'firebase') {
 for (const q of qs) for (const r of [q.image, q.answerImage, q.audio]) if (r && r.id) await Media.ensure(r.id);
 }
 const pin = await freshPin();
+const secretQs = qs.map(q => ({ correct: Number(q.correct) || 0, fact: String(q.fact || '') }));
+if (netMode === 'firebase') {
+try { await KvizAuth.pub('room-secret', { pin, qs: secretQs }); }
+catch(e){ toast('Не удалось защитить ответы на сервере', 'err'); }
+qs = qs.map(q => { const c = Object.assign({}, q); delete c.correct; delete c.fact; return c; });
+}
 room = {pin, packId:src.id, pack:{name:src.name, emoji:src.emoji, questions:qs, hasFinal:!!src.final}, timePerQ:setup.time, qDur:setup.time*1000,
 phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
 role = 'host'; me = null;
+room.factCount = secretQs.filter(x => String(x.fact || '').trim()).length;
 store.sset(S_HOST, pin);
 hostSyncOk = false; hostSyncError = '';
 if (netMode === 'firebase') {
@@ -2327,20 +2334,34 @@ if (!room || room.phase !== 'question') return;
 const p = room.players[pid];
 choice = Number(choice);
 if (!p || p.answer || !(choice >= 0 && choice < curQ().options.length)) return;
-const now = serverNow(), dur = qDur(), q = curQ();
-const rem = clamp(room.questionEndsAt - now, 0, dur);
-const correct = choice === q.correct;
-const bonus = Math.min(p.streak, 3) * 100;
-p.answer = {choice, correct, delta:correct ? 500 + Math.round(500 * rem / dur) + bonus : 0, at:now};
+const now = serverNow();
+p.answer = {choice, at: now};
 p.lastSeen = now;
 save(); render();
 if (now - lastPopSnd > 120) { lastPopSnd = now; AudioFX.play('pop'); }
 }
-function toReveal(){
+async function toReveal(){
 clearBots();
+const q = curQ();
+let info = null;
+if (netMode === 'firebase') {
+try { info = await KvizAuth.pub('reveal-info', { pin: room.pin, qIndex: room.qIndex }); } catch(e){ info = null; }
+if (!info) info = { correct: Number(q.correct) || 0, fact: String(q.fact || '') };
+} else {
+info = { correct: Number(q.correct) || 0, fact: String(q.fact || '') };
+}
+room.revealInfo = info;
+const dur = qDur();
 playersArr().forEach(p => {
-if (p.answer) { p.score += p.answer.delta; p.streak = p.answer.correct ? p.streak + 1 : 0; p.lastCorrect = p.answer.correct; p.lastDelta = p.answer.delta; }
-else { p.streak = 0; p.lastCorrect = null; p.lastDelta = 0; }
+if (p.answer) {
+const okc = p.answer.choice === info.correct;
+const rem = clamp(room.questionEndsAt - (p.answer.at || room.questionEndsAt), 0, dur);
+const bonus = Math.min(p.streak, 3) * 100;
+const delta = okc ? 500 + Math.round(500 * rem / dur) + bonus : 0;
+p.score += delta;
+p.streak = okc ? p.streak + 1 : 0;
+p.lastCorrect = okc; p.lastDelta = delta;
+} else { p.streak = 0; p.lastCorrect = null; p.lastDelta = 0; }
 });
 room.phase = 'reveal'; earlyRevealAt = 0;
 if (room.auto) room.revealUntil = serverNow() + (Number(room.autoReveal) || 12) * 1000;
@@ -2440,6 +2461,9 @@ else scheduleBots(rem);
 }
 if (room.auto && room.phase === 'reveal' && !room.revealUntil) room.revealUntil = now + (Number(room.autoReveal) || 12) * 1000;
 if (room.auto && room.phase === 'leaderboard' && !room.boardUntil) room.boardUntil = now + (Number(room.autoBoard) || 6) * 1000;
+if (room.phase === 'reveal' && netMode === 'firebase' && !room.revealInfo) {
+KvizAuth.pub('reveal-info', { pin: room.pin, qIndex: room.qIndex }).then(i => { room.revealInfo = i; render(true); }).catch(() => {});
+}
 }
 /* ==================== ИГРОК ==================== */
 async function doJoin(){
@@ -2891,8 +2915,8 @@ function aImgHTML(q, i){
 if (!refKey(q.answerImage)) return '';
 return '<div class="aimg-wrap in" style="--i:' + i + '"><img class="aimg" ' + mediaAttrs(q.answerImage) + ' src="' + PLACEHOLDER + '" alt="Картинка правильного ответа"></div>';
 }
-function factHTML(q, i){
-const f = String(q && q.fact || '').trim();
+function factHTML(q, i, overrideFact){
+const f = String(overrideFact != null ? overrideFact : (q && q.fact) || '').trim();
 if (!f) return '';
 return '<div class="fact-card in" style="--i:' + i + '"><span class="fact-ico" aria-hidden="true">💡</span><span><b class="fact-lbl">Факт</b>' + esc(f) + '</span></div>';
 }
@@ -3189,7 +3213,7 @@ let qr;
 try { qr = QR.svg(url); } catch(e){ qr = '<div class="qr-fail">QR недоступен<br>для этой ссылки</div>'; }
 const hint = fb ? 'Игроки открывают эту страницу на любом устройстве и вводят PIN или переходят по ссылке-приглашению.' : 'Локальный режим: игроки открывают эту же страницу в соседней вкладке одного браузера.';
 const fileWarn = location.protocol === 'file:' ? '<div class="qr-warn">Страница открыта с диска. Откройте сайт kvizoskop.ru, чтобы QR работал с телефона.</div>' : '';
-const facts = room.pack.questions.filter(hasFact).length;
+const facts = room.factCount != null ? room.factCount : room.pack.questions.filter(hasFact).length;
 const mediaChips = (m.img ? '<span class="chip">🖼 ' + m.img + '</span>' : '') + (m.ans ? '<span class="chip">✅ ' + m.ans + '</span>' : '') + (m.aud ? '<span class="chip">🎵 ' + m.aud + '</span>' : '')
 + '<span class="chip">💡 ' + facts + ' фактов</span>';
 return '<div class="screen"><div class="card pin-card in" style="--i:0">'
@@ -3222,7 +3246,8 @@ return '<div class="screen"><div class="qtop in" style="--i:0"><div class="qmeta
 }
 function tplHostReveal(){
 const q = curQ();
-const opts = q.options.map((t,i) => optTile(i,t, i === q.correct ? 'is-correct' : 'is-dim')).join('');
+const rc = room.revealInfo ? Number(room.revealInfo.correct) : (Number(q.correct) || 0);
+const opts = q.options.map((t,i) => optTile(i,t, i === rc ? 'is-correct' : 'is-dim')).join('');
 const showBoard = shouldShowBoard();
 const isLast = room.qIndex + 1 >= packLen();
 const nextLabel = showBoard
@@ -3230,7 +3255,7 @@ const nextLabel = showBoard
 : (isLast ? 'Показать финал 🏆' : 'Следующий вопрос →');
 return '<div class="screen"><div class="qtop in" style="--i:0"><div class="qmeta"><span class="chip chip--vio">Вопрос ' + (room.qIndex+1) + ' / ' + packLen() + '</span><span class="chip">' + esc(q.cat || 'Викторина') + '</span></div></div>'
 + '<h2 class="qtext in" style="--i:1">' + esc(q.q) + '</h2>' + aImgHTML(q,2)
-+ '<div class="reveal-banner in" style="--i:3">✅ Правильный ответ: <b>' + esc(q.options[q.correct]) + '</b></div><div class="opts in" style="--i:4">' + opts + '</div>' + factHTML(q,5)
++ '<div class="reveal-banner in" style="--i:3">✅ Правильный ответ: <b>' + esc(q.options[rc]) + '</b></div><div class="opts in" style="--i:4">' + opts + '</div>' + factHTML(q,5, room.revealInfo ? room.revealInfo.fact : null)
 + '<div class="center-cta in" style="--i:6;flex-direction:column;gap:.6rem"><span class="chip" id="autoChipR" ' + (room.auto ? '' : 'hidden') + '></span><button class="btn btn--primary btn--big" type="button" data-action="to-board">' + nextLabel + '</button></div></div>';
 }
 function tplBoard(isHost){
@@ -3267,14 +3292,15 @@ const music = refKey(q.audio) ? '<div class="qmusic" style="width:100%">' + musi
 return '<div class="screen screen--narrow screen--center"><div class="wait-shape" style="' + suitStyle(idx) + '">' + suitShape(idx) + '</div><h2 class="screen-title">Ответ принят!</h2><div class="wait-line">Ждём остальных <span class="spinner-dots"><i></i><i></i><i></i></span></div>' + music + timerHTML(true) + '</div>';
 }
 function tplPlayerReveal(){
+const rc = room.revealInfo ? Number(room.revealInfo.correct) : (Number(q.correct) || 0);
 const q = curQ(), p = room.players[me.id] || {};
 const ok = p.lastCorrect === true, no = p.lastCorrect == null;
 const streak = ok && p.streak >= 2 ? '<div class="res-line">Серия ×' + p.streak + ' 🔥 — бонус +' + Math.min(p.streak-1,3)*100 + '</div>' : '';
 return '<div class="screen screen--narrow">' + aImgHTML(q,0)
 + '<div class="result-panel ' + (ok ? 'ok' : 'bad') + ' in" style="--i:1"><div class="res-icon">' + (ok ? '🎯' : (no ? '⏰' : '💥')) + '</div><div class="res-title">' + (ok ? 'В точку!' : (no ? 'Не успели ответить' : 'Не в этот раз')) + '</div>'
 + (ok ? '<div class="res-points">+' + p.lastDelta + '</div>' : '') + streak
-+ '<div class="res-correct">Правильный ответ: <span class="suit-mini" style="' + suitStyle(q.correct) + '">' + suitShape(q.correct) + '</span> <b>' + esc(q.options[q.correct]) + '</b></div></div>'
-+ factHTML(q,2) + '<p class="hint in" style="--i:3;text-align:center;margin-top:1.1rem">Ждём ведущего…</p></div>';
++ '<div class="res-correct">Правильный ответ: <span class="suit-mini" style="' + suitStyle(rc) + '">' + suitShape(rc) + '</span> <b>' + esc(q.options[rc]) + '</b></div></div>'
++ factHTML(q,2, room.revealInfo ? room.revealInfo.fact : null) + '<p class="hint in" style="--i:3;text-align:center;margin-top:1.1rem">Ждём ведущего…</p></div>';
 }
 function tplPlayerFinal(){
 const s = sortedPlayers(), pl = myPlace(), p = room.players[me.id] || {score:0};
