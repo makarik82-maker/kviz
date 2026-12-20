@@ -442,6 +442,13 @@ function notify(changedParts){
 
 /* ---------- Комнаты, медиа, музыка ---------- */
 const rooms = new Map();
+const roomSecrets = new Map();
+function stripPackSecrets(pack){
+if (!pack || !Array.isArray(pack.questions)) return pack;
+pack.questions = pack.questions.map(q => { const c = Object.assign({}, q); delete c.correct; delete c.fact; return c; });
+if (pack.final) { const f = Object.assign({}, pack.final); delete f.correct; delete f.fact; pack.final = f; }
+return pack;
+}
 const mediaTs = new Map();
 function mediaFile(id){ return path.join(MEDIA_DIR, id + '.json'); }
 function persistMedia(id, rec){
@@ -869,6 +876,21 @@ async function handleOp(conn, m){
     saveSubmissions(); audit('submission_delete', conn.ip, ad.login, rec.ticket);
     return {};
   }
+  if (op === 'room-secret'){
+    if (!isHostConn(conn)) throw srvErr('PERMISSION_DENIED');
+    const pin = String(m.pin || '');
+    if (!/^\d{5}$/.test(pin)) throw srvErr('BAD_PATH');
+    const qs = Array.isArray(m.qs) ? m.qs.slice(0, 200).map(x => ({ correct: Number(x.correct) || 0, fact: String(x.fact || '').slice(0, 500) })) : [];
+    roomSecrets.set(pin, { qs });
+    return {};
+  }
+  if (op === 'reveal-info'){
+    if (!isHostConn(conn)) throw srvErr('PERMISSION_DENIED');
+    const s = roomSecrets.get(String(m.pin || ''));
+    const i = Number(m.qIndex) || 0;
+    if (!s || !s.qs || !s.qs[i]) throw srvErr('NOT_FOUND');
+    return { correct: s.qs[i].correct, fact: s.qs[i].fact };
+  }
   if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
   if (op === 'login-guest'){
     if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
@@ -953,7 +975,19 @@ async function handleOp(conn, m){
       }
       roomMeta.set(pin, meta);
     }
-    setVal(parts, m.value);
+    let storeVal = m.value;
+    if (parts[1] === 'rooms' && parts[3] === 'state' && storeVal && storeVal.pack){
+      storeVal = Object.assign({}, storeVal, { pack: stripPackSecrets(storeVal.pack) });
+      const pin2 = parts[2];
+      if (storeVal.phase === 'reveal' && roomSecrets.has(pin2)){
+        const s2 = roomSecrets.get(pin2);
+        const i2 = Number(storeVal.qIndex) || 0;
+        storeVal = Object.assign({}, storeVal, { revealInfo: s2.qs && s2.qs[i2] ? { correct: s2.qs[i2].correct, fact: s2.qs[i2].fact } : null });
+      } else if (storeVal.revealInfo){
+        storeVal = Object.assign({}, storeVal, { revealInfo: null });
+      }
+    }
+    setVal(parts, storeVal);
     if (parts[1] === 'media' && parts.length === 3){
       if (activeGuest(conn)){
         conn.mediaCount = (conn.mediaCount || 0) + 1;
@@ -988,6 +1022,7 @@ async function handleOp(conn, m){
       recordGame(parts[2], Date.now());
       rooms.delete(parts[2]);
       guestRooms.delete(parts[2]);
+      roomSecrets.delete(parts[2]);
     }
     removeVal(parts);
     if (parts[1] === 'media' && parts.length === 3){
@@ -1082,6 +1117,7 @@ setInterval(() => {
       const parts = ['kviz', 'rooms', pin];
       removeVal(parts);
       guestRooms.delete(pin);
+      roomSecrets.delete(pin);
       notify(parts);
     }
   }
