@@ -1692,6 +1692,7 @@ let earlyRevealAt=0, botTimers=[], joinT=null, modalCb=null, modalCancelCb=null,
 let lastHB=0, lastPrune=0, lastDyn=0, lastPopSnd=0;
 let navStack = [], lastNavKey = null, lastNavRoleNone = false, navSuppress = false, navExpectBack = false;
 const navKey = () => role === 'none' ? uiScreen : 'game';
+let lastScrollSig = '';
 let currentKey='', lastChipsSig='', lastDotsSig='', lastPChipsSig='', lastHeaderSig='';
 const seen = new Set(), done = new Set();
 function sanitizeRoom(r){
@@ -3331,6 +3332,8 @@ function render(force){
 const qk = room ? room.qIndex + '-' + room.round : '';
 if (qk !== lastQKey) { lastQKey = qk; localAnswer = null; lastTickSec = null; cdLast = null; }
 const scr = decideScreen();
+const sig = [uiScreen, role, room && room.phase ? room.phase : '', adminUI.tab || '', lib.section || '', lib.source || ''].join('|');
+if (sig !== lastScrollSig) { lastScrollSig = sig; try { window.scrollTo({top:0, left:0, behavior:'instant'}); } catch(e){ window.scrollTo(0,0); } }
 if (force || scr.key !== currentKey) {
 currentKey = scr.key; lastChipsSig = ''; lastDotsSig = ''; lastPChipsSig = '';
 byId('app').innerHTML = scr.html;
@@ -3718,7 +3721,7 @@ if (e.target.classList && e.target.classList.contains('qcheck')) return;
 const btn = e.target.closest('[data-action]');
 if (!btn) return;
 const a = btn.dataset.action, id = btn.dataset.id, slot = btn.dataset.slot;
-if (a === 'brand-home') { if (role !== 'none') exitModal(); else { uiScreen = 'landing'; Music.stop(); render(true); } }
+if (a === 'brand-home') { if (role !== 'none') exitModal(); else { uiScreen = 'landing'; Music.stop(); render(true); window.scrollTo(0, 0); } }
 else if (a === 'sound-toggle') AudioFX.toggle();
 else if (a === 'exit') exitModal();
 else if (a === 'go-host') gotoHostSetup();
