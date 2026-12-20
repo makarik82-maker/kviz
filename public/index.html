@@ -1662,7 +1662,7 @@ store.set(K_SEED, '1');
 /* ==================== СОСТОЯНИЕ ==================== */
 let role='none', room=null, me=null, uiScreen='landing';
 let hostUnlocked = KvizAuth.isHost();
-const setup = {packId:'dmitrov', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12};
+const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12};
 const joinState = {emoji:pick(EMO)};
 const lib = {search:'', sort:'name', section:'all', source:'all'};
 const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q', dirty:false, undo:[], focusAns:-1};
@@ -1670,7 +1670,7 @@ let joinedOnce=false, endedFlag=false, endInfo={}, connLost=false, wasBad=false,
 let localAnswer=null, lastQKey='', poppedQk='', lastTickSec=null, cdLast=null;
 let earlyRevealAt=0, botTimers=[], joinT=null, modalCb=null, modalCancelCb=null, saveT=null, pendingMedia=null, dragQi=null;
 let lastHB=0, lastPrune=0, lastDyn=0, lastPopSnd=0;
-let navStack = [], lastNavKey = null, lastNavRoleNone = false, navSuppress = false;
+let navStack = [], lastNavKey = null, lastNavRoleNone = false, navSuppress = false, navExpectBack = false;
 const navKey = () => role === 'none' ? uiScreen : 'game';
 let currentKey='', lastChipsSig='', lastDotsSig='', lastPChipsSig='', lastHeaderSig='';
 const seen = new Set(), done = new Set();
@@ -2215,7 +2215,8 @@ return p;
 }
 async function createRoom(){
 if (!hostUnlocked) { gotoHostSetup(); return; }
-const src = findPack(setup.packId) || allPacks()[0];
+const src = findPack(setup.packId);
+if (!src || !src.questions.length) { toast('Сначала выберите набор вопросов', 'err'); uiScreen = 'pickPack'; render(true); return; }
 if (!src || !src.questions.length) { toast('В наборе нет вопросов', 'err'); return; }
 const errs = packErrors(src);
 if (errs.length) { toast('Вопрос ' + (errs[0].i+1) + ': ' + errs[0].msg + '. Откройте редактор', 'err', {label:'Открыть', cb:() => openEditor(src.id, errs[0].i)}); return; }
@@ -2989,7 +2990,6 @@ return '<div class="screen screen--narrow" style="max-width:470px">'
 + '<p class="hint in" style="--i:2;text-align:center;margin-top:.6rem">Игрокам пароль не нужен — они входят по PIN или QR-коду с экрана ведущего.</p></div>';
 }
 function tplSetup(){
-const packCards = allPacks().map(packRadioHTML).join('');
 const timeBtns = [15,20,30,45].map(t => segBtnHTML(t, t + ' с', t === setup.time, 'set-time', 't')).join('');
 const limitBtns = [5,10,15,0].map(n => segBtnHTML(n, n === 0 ? 'Все' : String(n), n === setup.limit, 'set-limit', 'l')).join('');
 const cur = findPack(setup.packId);
@@ -2998,8 +2998,10 @@ const factHint = cur ? '<p class="hint" style="margin-top:.35rem">💡 Факт�
 return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--i:0">Новая игра 🎤</h2>'
 + '<p class="screen-sub in" style="--i:0">Выберите набор вопросов и правила</p>'
 + '<div class="net-row in" style="--i:0;margin-top:.8rem"><span class="chip chip--ok">🔓 Доступ ведущего открыт</span><button class="chip chip--pin" type="button" data-action="lock-host">🔒 Заблокировать</button>' + (window.KvizAuth && KvizAuth.me() && KvizAuth.me().role === 'owner' ? '<button class="chip chip--pin" type="button" data-action="open-admin">🛡 Панель администратора</button>' : '') + '</div>' + '<form id="setupForm" class="card setup-card in" style="--i:1" autocomplete="off">'
-+ '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:.6rem"><span class="field-label" style="margin:0">Набор вопросов</span><button class="btn btn--ghost btn--sm" type="button" data-action="go-packs">📚 Редактор наборов</button></div><div class="packs">' + packCards + '</div>' + finHint + factHint + '</div>'
-+ '<div class="field"><span class="field-label">Свои вопросы из JSON</span><div class="dropzone" id="dropzone" data-action="pick-file" role="button" tabindex="0"><div class="dz-icon">📂</div><div><b>Перетащите файл или нажмите для выбора</b><br><span class="hint">Поля text, answers, correct, fact, image, answerImage, audio, final</span></div></div><p class="hint">correct — номер правильного ответа от 1 до N, fact — пояснение после ответа. Медиа можно добавить позже в редакторе.</p></div>'
++ '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:.6rem"><span class="field-label" style="margin:0">Набор вопросов</span><button class="btn btn--ghost btn--sm" type="button" data-action="go-packs">✎ Редактор наборов</button></div>'
++ (cur ? '<div class="card" style="padding:1rem;display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:2rem">' + esc(cur.emoji) + '</span><div style="flex:1;min-width:170px"><div style="font-weight:800">' + esc(cur.name) + '</div><div class="pcard-meta"><span>' + packTotal(cur) + ' вопросов</span><span>' + esc(sectionName(cur.section || 'mix')) + '</span><span>💡 ' + packFactCount(cur) + '/' + packTotal(cur) + '</span></div></div><button class="btn btn--primary btn--sm" type="button" data-action="open-pick">Сменить →</button></div>'
+: '<div class="card" style="padding:1.4rem;text-align:center"><div style="font-size:2.2rem;margin-bottom:.4rem">📚</div><p class="hint" style="margin-bottom:.9rem">Набор не выбран — выберите, из чего составлять игру</p><button class="btn btn--primary" type="button" data-action="open-pick">Выбрать вопросы →</button></div>')
++ finHint + factHint + '</div>'
 + '<div class="field"><span class="field-label">Время на вопрос по умолчанию</span><div class="seg">' + timeBtns + '</div></div>'
 + '<div class="field"><span class="field-label">Вопросов в раунде</span><div class="seg">' + limitBtns + '</div></div>'
 + '<div class="field"><label class="switch-row"><input type="checkbox" id="shuffleChk" ' + (setup.shuffle ? 'checked' : '') + '><span class="switch"></span><span>Перемешивать вопросы</span></label></div>'
@@ -3010,6 +3012,37 @@ return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--
 + '<div class="net-row" style="justify-content:flex-start;margin-top:0">' + netStatusHTML() + '</div>'
 + '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button><button class="btn btn--primary btn--big" type="submit">Создать комнату 🎤</button></div>'
 + '</form></div>';
+}
+function pickCardsHTML(){
+const s = lib.search.trim().toLowerCase();
+let list = allPacks().filter(p => !s || p.name.toLowerCase().includes(s));
+if (lib.section !== 'all') list = list.filter(p => (p.section || 'mix') === lib.section);
+list = list.slice().sort((a,b) => a.name.localeCompare(b.name, 'ru'));
+if (!list.length) return '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">🔍</div>Ничего не найдено</div>';
+return list.map(p => {
+const sel = p.id === setup.packId;
+return '<button class="pack-card" type="button" data-action="pick-pack" data-id="' + esc(p.id) + '" style="width:100%;text-align:center;background:' + (sel ? 'rgba(227,6,19,.12)' : 'var(--surface)') + ';border:1px solid ' + (sel ? 'var(--red)' : 'var(--line)') + ';border-radius:16px;padding:.95rem .7rem;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:.3rem;position:relative">'
++ (sel ? '<span style="position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:#fff;color:#A8000E;display:grid;place-items:center;font-size:.72rem;font-weight:900">✓</span>' : '')
++ '<span class="pk-emoji">' + esc(p.emoji) + '</span><span class="pk-name">' + esc(p.name) + '</span><span class="pk-meta">' + packTotal(p) + ' вопр. · ' + esc(sectionName(p.section || 'mix')) + '</span></button>';
+}).join('');
+}
+function tplPickPack(){
+const chips = '<button class="chip chip--pin' + (lib.section === 'all' ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="all">Все разделы</button>' + serverSections.map(sec => '<button class="chip chip--pin' + (lib.section === sec.id ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="' + esc(sec.id) + '">' + sec.emoji + ' ' + esc(sec.name) + '</button>').join('');
+return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Выбор вопросов 📚</h2>'
++ '<p class="screen-sub in" style="--i:0">Нажмите на набор — он выберется, и вы вернётесь к настройкам игры</p>'
++ '<div class="toolbar in" style="--i:1"><input class="input" id="pickSearch" placeholder="🔍 Поиск набора…" value="' + esc(lib.search) + '">'
++ '<button class="btn btn--ghost btn--sm" type="button" data-action="pick-file">📂 Импорт JSON</button>'
++ '<button class="btn btn--ghost btn--sm" type="button" data-action="pick-back">← Назад</button></div>'
++ '<div class="set-chips in" style="--i:1">' + chips + '</div>'
++ '<div class="packs" id="pickGrid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr))">' + pickCardsHTML() + '</div>'
++ '<div class="dropzone" id="dropzone" data-action="pick-file" role="button" tabindex="0" style="margin-top:14px"><div class="dz-icon">📂</div><div><b>Перетащите файл или нажмите для выбора</b><br><span class="hint">Поля text, answers, correct, fact, image, answerImage, audio, final</span></div></div></div>';
+}
+function leavePicker(){
+if (navStack.length) navStack.pop();
+navExpectBack = true;
+uiScreen = 'setup';
+try { history.back(); } catch(e){}
+setTimeout(() => { navExpectBack = false; render(true); }, 80);
 }
 function tplPacks(){
 const opts = [
@@ -3227,6 +3260,7 @@ if (uiScreen === 'setup') return {key:'setup-' + setup.packId, html:tplSetup(), 
 if (uiScreen === 'join') return {key:'join', html:tplJoin(), mount:mountJoin};
 if (uiScreen === 'adminPanel' && hostUnlocked && window.KvizAuth && KvizAuth.me() && KvizAuth.me().role === 'owner') return {key:'admin', html:tplAdminPanel(), mount:mountAdminPanel};
 if (uiScreen === 'myPacks') return {key:'myPacks', html:tplMyPacks()};
+if (uiScreen === 'pickPack') return {key:'pick-' + setup.packId + '-' + lib.section, html:tplPickPack()};
 if (uiScreen === 'packs') return {key:'packs', html:tplPacks()};
 if (uiScreen === 'editor' && editor.pack) return {key:'editor-' + editor.pack.id + '-' + editor.qi + '-' + editor.prev, html:tplEditor(), mount:mountEditor};
 return {key:'landing', html:tplLanding()};
@@ -3292,6 +3326,7 @@ navSuppress = false;
 window.addEventListener('popstate', () => {
 if (!byId('modal').hidden) { closeModal(false); try { history.pushState({kvizNav:1}, ''); } catch(e){} return; }
 if (role !== 'none') { try { history.pushState({kvizNav:1}, ''); } catch(e){} exitModal(); return; }
+if (navExpectBack){ navExpectBack = false; if (role === 'none') render(true); return; }
 if (navStack.length > 1) { navStack.pop(); applyNavScreen(navStack[navStack.length - 1]); }
 });
 function updateDynamic(){
@@ -3362,6 +3397,7 @@ if (role === 'host' && room) c.innerHTML = '<button class="chip chip--pin" type=
 else if (role === 'player' && me) c.innerHTML = '<span class="chip">' + esc(me.emoji) + ' ' + esc(me.name) + '</span>';
 else if (uiScreen === 'editor' && editor.pack) c.innerHTML = '<span class="chip">✎ ' + esc(editor.pack.name) + '</span>';
 else if (uiScreen === 'packs') c.innerHTML = '<span class="chip">📚 Наборы вопросов</span>';
+else if (uiScreen === 'pickPack') c.innerHTML = '<span class="chip">📚 Выбор вопросов</span>';
 else if (uiScreen === 'myPacks') c.innerHTML = '<span class="chip">📨 Мои заявки</span>';
 else if (uiScreen === 'adminPanel') c.innerHTML = '<span class="chip">🛡 Панель администратора</span>';
 else if (uiScreen === 'hostLogin') c.innerHTML = '<span class="chip chip--warn">🔐 Раздел ведущего</span>';
@@ -3762,6 +3798,9 @@ if (!p) return;
 const rows = packAll(p).map((q,i) => '<div style="margin-bottom:.85rem;padding-bottom:.6rem;border-bottom:1px solid var(--line)"><b>' + (i+1) + '. ' + esc(q.q || 'Без текста') + '</b><div class="hint" style="margin-top:.3rem">' + (q.options || []).map((o,j) => (j === Number(q.correct) ? '✅ ' : '• ') + esc(o)).join('<br>') + '</div>' + (q.fact ? '<div class="hint" style="margin-top:.3rem;color:#FFE9B8">💡 ' + esc(q.fact) + '</div>' : '') + '</div>').join('');
 openModal({ title: esc(p.emoji) + ' ' + esc(p.name), wide:true, html:'<div style="max-height:62vh;overflow:auto;text-align:left">' + (rows || '<p class="hint">В наборе нет вопросов</p>') + '</div>', ok:'Закрыть' });
 }
+else if (a === 'open-pick') { uiScreen = 'pickPack'; Music.stop(); render(true); }
+else if (a === 'pick-pack') { const p = findPack(id); setup.packId = id; toast('Выбран набор: ' + (p ? p.name : id), 'ok'); leavePicker(); }
+else if (a === 'pick-back') leavePicker();
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
@@ -3790,6 +3829,7 @@ if (t.id === 'botsRange') { setup.bots = Number(t.value); byId('botsVal').textCo
 if (t.id === 'pinInput') { t.value = t.value.replace(/\D/g, '').slice(0, 5); return; }
 if (t.id === 'hostPass') { const err = byId('hostPassErr'); if (err) err.textContent = ''; return; }
 if (t.id === 'musicVol') { Music.setVol(Number(t.value) / 100); return; }
+if (t.id === 'pickSearch') { lib.search = t.value; const g = byId('pickGrid'); if (g) g.innerHTML = pickCardsHTML(); return; }
 if (t.id === 'packSearch') { lib.search = t.value; const g = byId('packGrid'); if (g) g.innerHTML = packGridHTML(); return; }
 if (t.id === 'qSearch') { editor.search = t.value; renderQList(); return; }
 if (!f || !editor.pack) return;
@@ -3866,7 +3906,7 @@ const t0 = Date.now();
 await resumeSession();
 const up = new URLSearchParams(location.search).get('pin');
 if (up && role === 'none') uiScreen = 'join';
-if (!findPack(setup.packId)) setup.packId = allPacks()[0].id;
+if (setup.packId && !findPack(setup.packId)) setup.packId = '';
 lastNavKey = navKey(); lastNavRoleNone = role === 'none'; navStack = [lastNavKey];
 try { history.replaceState({kvizNav:1}, ''); } catch(e){}
 render(true);
