@@ -732,7 +732,10 @@ async function handleOp(conn, m){
   }
   if (op === 'request-list'){
     if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
-    return { requests: requests.slice().sort((x, y) => y.createdAt - x.createdAt).map(r => ({ id: r.id, ticket: r.ticket, name: r.name, contact: r.contact, comment: r.comment, status: r.status, createdAt: r.createdAt, inviteCode: r.inviteCode, inviteUsed: r.inviteUsed, decidedBy: r.decidedBy })) };
+    return { requests: requests.slice().sort((x, y) => y.createdAt - x.createdAt).map(r => {
+      const iv = r.inviteCode ? invites.find(v => v.code === r.inviteCode) : null;
+      return { id: r.id, ticket: r.ticket, name: r.name, contact: r.contact, comment: r.comment, status: r.status, createdAt: r.createdAt, inviteCode: r.inviteCode, inviteUsed: r.inviteUsed, decidedBy: r.decidedBy, inviteExpiresAt: iv ? iv.expiresAt : null, inviteRevoked: iv ? !!iv.revoked : false };
+    }) };
   }
   if (op === 'request-decide'){
     const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
@@ -838,7 +841,34 @@ async function handleOp(conn, m){
     saveSubmissions();
     return { status: rec.status, packId: rec.packId || null };
   }
-
+  if (op === 'invite-delete'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const i = invites.findIndex(x => x.code === String(m.code || ''));
+    if (i < 0) throw srvErr('NOT_FOUND');
+    const code = invites[i].code;
+    invites.splice(i, 1);
+    saveInvites(); audit('invite_delete', conn.ip, o.login, code);
+    return {};
+  }
+  if (op === 'request-delete'){
+    const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
+    const i = requests.findIndex(x => x.id === String(m.id || ''));
+    if (i < 0) throw srvErr('NOT_FOUND');
+    const t = requests[i].ticket;
+    requests.splice(i, 1);
+    saveRequests(); audit('request_delete', conn.ip, o.login, t);
+    return {};
+  }
+  if (op === 'pack-submission-delete'){
+    const ad = activeAdmin(conn); if (!ad) throw srvErr('PERMISSION_DENIED');
+    const i = submissions.findIndex(x => x.id === String(m.id || ''));
+    if (i < 0) throw srvErr('NOT_FOUND');
+    const rec = submissions[i];
+    if (rec.status !== 'approved') subMediaIds(rec.pack).forEach(id => { if (mediaOwner.get(id) === 's') mediaOwner.set(id, 'sr'); });
+    submissions.splice(i, 1);
+    saveSubmissions(); audit('submission_delete', conn.ip, ad.login, rec.ticket);
+    return {};
+  }
   if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
   if (op === 'login-guest'){
     if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
@@ -1104,6 +1134,11 @@ loadPacksSections();
 seedPacksAndSections();
 loadSubmissions();
 cliAdmins();
+function recordAllActive(){
+for (const pin of Array.from(rooms.keys())) recordGame(pin, Date.now());
+}
+process.on('SIGTERM', () => { try { recordAllActive(); } catch(e){} process.exit(0); });
+process.on('SIGINT', () => { try { recordAllActive(); } catch(e){} process.exit(0); });
 httpServer.listen(PORT, () => {
   console.log('Квиз-сервер запущен: http://localhost:' + PORT);
   console.log('Администраторов: ' + admins.length + ' · наборов: ' + Object.keys(getVal(['kviz','packs']) || {}).length + ' · заявок на наборы: ' + submissions.length);
