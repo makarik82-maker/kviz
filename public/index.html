@@ -1688,6 +1688,7 @@ const lib = {search:'', sort:'name', section:'all', source:'all'};
 const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q', dirty:false, undo:[], focusAns:-1};
 let joinedOnce=false, endedFlag=false, endInfo={}, connLost=false, wasBad=false, joiningBusy=false;
 let localAnswer=null, lastQKey='', poppedQk='', lastTickSec=null, cdLast=null;
+let hostSecret = [];
 let earlyRevealAt=0, botTimers=[], joinT=null, modalCb=null, modalCancelCb=null, saveT=null, pendingMedia=null, dragQi=null;
 let lastHB=0, lastPrune=0, lastDyn=0, lastPopSnd=0;
 let navStack = [], lastNavKey = null, lastNavRoleNone = false, navSuppress = false, navExpectBack = false;
@@ -2259,6 +2260,7 @@ qs = qs.map(q => { const c = Object.assign({}, q); delete c.correct; delete c.fa
 }
 room = {pin, packId:src.id, pack:{name:src.name, emoji:src.emoji, questions:qs, hasFinal:!!src.final}, timePerQ:setup.time, qDur:setup.time*1000,
 phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
+hostSecret = secretQs.map(x => Number(x.correct) || 0);
 role = 'host'; me = null;
 room.factCount = secretQs.filter(x => String(x.fact || '').trim()).length;
 store.sset(S_HOST, pin);
@@ -2313,7 +2315,11 @@ room.qDur = (Number(q.time) || room.timePerQ) * 1000;
 room.questionEndsAt = serverNow() + room.qDur;
 earlyRevealAt = 0;
 playersArr().forEach(p => { p.answer = null; p.lastDelta = 0; p.lastCorrect = null; });
-save(); scheduleBots(room.qDur); prefetchQuestion(q); render();
+save(); scheduleBots(room.qDur); prefetchQuestion(q);
+if (netMode === 'firebase' && q.correct == null && hostSecret[room.qIndex] == null) {
+KvizAuth.pub('reveal-info', { pin: room.pin, qIndex: room.qIndex }).then(r => { hostSecret[room.qIndex] = Number(r.correct); }).catch(() => {});
+}
+render();
 }
 function scheduleBots(win){
 clearBots();
@@ -2322,9 +2328,11 @@ const delay = clamp(rand(win*.15, win*.8), 250, Math.max(250, win - 200));
 botTimers.push(setTimeout(() => {
 if (role !== 'host' || !room || room.phase !== 'question' || p.answer || !room.players[p.id]) return;
 const q = curQ(), n = q.options.length;
+const ci = hostSecret[room.qIndex] != null ? Number(hostSecret[room.qIndex]) : (q.correct != null ? Number(q.correct) : null);
+const target = ci == null ? randInt(0, n - 1) : ci;
 const wrong = [];
-for (let i = 0; i < n; i++) if (i !== q.correct) wrong.push(i);
-receiveAnswer(p.id, Math.random() < p.skill ? q.correct : pick(wrong));
+for (let i = 0; i < n; i++) if (i !== target) wrong.push(i);
+receiveAnswer(p.id, Math.random() < p.skill ? target : pick(wrong));
 }, delay));
 });
 }
@@ -2457,7 +2465,10 @@ else if (room.phase === 'question') {
 const rem = room.questionEndsAt - now;
 earlyRevealAt = 0;
 if (rem <= 0) toReveal();
-else scheduleBots(rem);
+else {
+scheduleBots(rem);
+if (netMode === 'firebase' && curQ().correct == null && hostSecret[room.qIndex] == null) KvizAuth.pub('reveal-info', { pin: room.pin, qIndex: room.qIndex }).then(r => { hostSecret[room.qIndex] = Number(r.correct); }).catch(() => {});
+}
 }
 if (room.auto && room.phase === 'reveal' && !room.revealUntil) room.revealUntil = now + (Number(room.autoReveal) || 12) * 1000;
 if (room.auto && room.phase === 'leaderboard' && !room.boardUntil) room.boardUntil = now + (Number(room.autoBoard) || 6) * 1000;
