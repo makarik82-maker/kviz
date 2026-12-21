@@ -670,7 +670,7 @@ async function handleOp(conn, m){
       return { expiresAt: rec.exp, admin: { login: 'guest', name: 'Гостевой ведущий', role: 'guest' } };
     }
     reloadAdminsIfChanged();
-    const a = adminById(rec.adminId);f (!a || a.s
+    const a = adminById(rec.adminId);
     if (!a || a.status !== 'active') throw srvErr('BAD_TOKEN');
     if (a.role !== 'owner' && a.accessUntil && a.accessUntil < Date.now()) throw srvErr('ACCESS_EXPIRED');
     conn.tokenExp = rec.exp; conn.adminId = a.id; conn.role = 'admin';
