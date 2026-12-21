@@ -608,7 +608,7 @@ async function handleOp(conn, m){
     const rec = tokens.get(String(m.token || ''));
     if (!rec || rec.exp < Date.now()) throw srvErr('BAD_TOKEN');
     if (rec.guestId){
-      if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
+      if (!rec.demo && siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
       conn.tokenExp = rec.exp; conn.role = 'guest'; conn.guestId = rec.guestId;
       return { expiresAt: rec.exp, admin: { login: 'guest', name: 'Гостевой ведущий', role: 'guest' } };
     }
@@ -890,6 +890,16 @@ async function handleOp(conn, m){
     const i = Number(m.qIndex) || 0;
     if (!s || !s.qs || !s.qs[i]) throw srvErr('NOT_FOUND');
     return { correct: s.qs[i].correct, fact: s.qs[i].fact };
+  }
+  if (op === 'login-demo'){
+    if (!guestAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
+    const gid = 'd' + nid();
+    const token = crypto.randomBytes(24).toString('hex');
+    const exp = Date.now() + GUEST_TTL;
+    tokens.set(token, { exp, guestId: gid, demo: true });
+    conn.tokenExp = exp; conn.role = 'guest'; conn.guestId = gid; conn.mediaCount = 0; conn.mediaBytes = 0;
+    audit('demo_login', conn.ip, gid);
+    return { token, expiresAt: exp, admin: { login: 'demo', name: 'Демо-ведущий', role: 'guest' } };
   }
   if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
   if (op === 'login-guest'){
