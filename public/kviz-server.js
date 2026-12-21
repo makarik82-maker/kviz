@@ -211,6 +211,15 @@ window.KvizAuth = {
     await request('auth', { token });
     return m;
   },
+  async demoLogin(){
+    if (!wsUrl) throw srvErr('NETWORK');
+    await waitOpen(6000);
+    const m = await request('login-demo', {});
+    token = m.token; tokenExp = m.expiresAt; saveToken();
+    try { sessionStorage.setItem('kviz:srvAdmin', JSON.stringify(m.admin || null)); } catch(e){}
+    await request('auth', { token });
+    return m;
+  },
   async login(login, password){
     const p = String(password || ''), lg = String(login || '').trim().toLowerCase();
     if (!lg || !p.trim()) throw srvErr('EMPTY');
