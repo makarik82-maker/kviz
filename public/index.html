@@ -1710,7 +1710,8 @@ store.set(K_SEED, '1');
 }
 /* ==================== СОСТОЯНИЕ ==================== */
 let role='none', room=null, me=null, uiScreen='landing';
-let hostUnlocked = KvizAuth.isHost();
+function isDemoSession(){ const m = window.KvizAuth && KvizAuth.me(); return !!m && m.login === 'demo'; }
+let hostUnlocked = KvizAuth.isHost() && !isDemoSession();
 let hostIntent = 'host';
 const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12, mode:'solo', teamSize:4, teamsMax:8, teamScoring:'sum'};
 const joinState = {emoji:pick(EMO)};
@@ -2210,8 +2211,9 @@ return null;
 }
 /* ==================== ДОСТУП ВЕДУЩЕГО ==================== */
 function gotoHostSetup(){
-hostIntent = 'host';
 Music.stop();
+hostIntent = 'host';
+if (isDemoSession()) { KvizAuth.logout(); hostUnlocked = false; store.sdel(K_HOK); subscribeServerPacks(); }
 if (hostUnlocked) { uiScreen = 'setup'; render(true); return; }
 if (KVIZ_OPEN && !(window.KvizAuth && KvizAuth.me())) {
 KvizAuth.guestLogin().then(() => {
@@ -2355,7 +2357,7 @@ await startRoomFromPack(src, {});
 async function createDemoRoom(){
 if (netMode !== 'firebase') { toast('Демо-игра требует связи с сервером', 'err'); return; }
 if (!KvizAuth.isHost()) {
-try { await KvizAuth.demoLogin(); hostUnlocked = true; store.sset(K_HOK, '1'); }
+try { await KvizAuth.demoLogin(); }
 catch(e){ toast('Не удалось запустить демо: ' + (e.code || e), 'err'); return; }
 }
 subscribeServerPacks();
@@ -2371,7 +2373,7 @@ if (srv.length) packs = srv;
 demoPool = shuffleArr(packs).slice(0, 5);
 if (!demoPool.length) { toast('Нет наборов для демо-игры', 'err'); return; }
 const cards = demoPool.map(p => '<button class="btn btn--ghost btn--block" style="margin-bottom:8px;text-align:left" type="button" data-action="demo-pick" data-id="' + esc(p.id) + '">' + esc(p.emoji) + ' ' + esc(p.name) + ' · ' + packTotal(p) + ' вопр.</button>').join('');
-openModal({ title:'🎲 Демо-игра: выберите набор', wide:true, html:'<p class="hint" style="margin-bottom:.8rem">До 5 игроков. При каждом запуске демо — новые 5 случайных наборов.</p>' + cards, ok:'Закрыть', cancel:'Закрыть' });
+openModal({ title:'🎲 Демо-игра: выберите набор', wide:true, html:'<p class="hint" style="margin-bottom:.8rem">До 5 игроков. При каждом запуске демо — новые 5 случайных наборов.</p>' + cards, ok:'Закрыть', cancel:'Закрыть', cb:endDemoSession, cancelCb:endDemoSession });
 }
 function addBots(n, silent){
 const cap = (room && room.demo) ? 5 : 24;
@@ -2507,6 +2509,7 @@ const pin = room.pin;
 if (netMode === 'firebase') { detachHost(); fbDb.ref(FB_ROOT + '/' + pin).remove().catch(() => {}); }
 else busSend({t:'closed', pin});
 store.del(K_ROOM); store.sdel(S_HOST);
+if (isDemoSession()) { KvizAuth.logout(); hostUnlocked = false; store.sdel(K_HOK); subscribeServerPacks(); }
 role = 'none'; room = null; uiScreen = 'landing';
 render(true);
 toast('Комната закрыта', 'info');
@@ -3136,6 +3139,14 @@ else adminUI.lines = (await KvizAuth.call('audit-read')).lines || [];
 render(true);
 }
 function openAdminPanel(){ uiScreen = 'adminPanel'; adminLoad(); }
+function endDemoSession(){
+if (!isDemoSession()) return;
+KvizAuth.logout();
+hostUnlocked = false;
+store.sdel(K_HOK);
+subscribeServerPacks();
+render(true);
+}
 function tplLanding(){
 const total = allPacks().length;
 const qs = allPacks().reduce((s,p) => s + packTotal(p), 0);
@@ -4049,7 +4060,7 @@ else if (a === 'set-teamscoring') { setup.teamScoring = btn.dataset.s; render(tr
 else if (a === 'admin-logout') { uiScreen = 'landing'; Music.stop(); render(true); toast('Вы вышли из панели администратора', 'info'); }
 else if (a === 'admin-logout-full') { lockHost(); toast('Сессия завершена: пароль и токен удалены с устройства', 'info'); }
 else if (a === 'demo-game') createDemoRoom();
-else if (a === 'demo-pick') { const p = demoPool.find(x => x.id === id) || findPack(id); closeModal(false); if (!p) { toast('Набор не найден', 'err'); return; } startRoomFromPack(p, { demo: true }); }
+else if (a === 'demo-pick') { const p = demoPool.find(x => x.id === id) || findPack(id); byId('modal').hidden = true; modalCb = null; modalCancelCb = null; if (!p) { toast('Набор не найден', 'err'); return; } startRoomFromPack(p, { demo: true }); }
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
@@ -4122,7 +4133,7 @@ async function resumeSession(){
 const hostPin = store.sget(S_HOST), mirror = loadRoom();
 if (hostPin && mirror && mirror.pin === hostPin && !mirror.closed) {
 role = 'host'; room = mirror;
-hostUnlocked = KvizAuth.isHost(); if (hostUnlocked) store.sset(K_HOK, '1');
+hostUnlocked = KvizAuth.isHost() && !isDemoSession(); if (hostUnlocked) store.sset(K_HOK, '1');
 if (netMode === 'firebase') { attachHost(); save(); }
 fixResume();
 return;
