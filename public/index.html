@@ -516,6 +516,7 @@ button.opt:active{transform:scale(.97)}
 .team-lobby-head .team-emoji{font-size:1.3rem}
 .team-lobby-head b{font-weight:800}
 .team-lobby .players-chips{margin-bottom:0;min-height:0}
+.tri-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:.4rem 0 .8rem}
 @media (max-width:1000px){
 .editor-grid{grid-template-columns:1fr}
 .qlist-wrap{position:static}
@@ -527,6 +528,7 @@ button.opt:active{transform:scale(.97)}
 .pin-actions{justify-content:center}
 .pin-qr{width:196px;margin:0 auto}
 .tree{display:none}
+.tri-row{grid-template-columns:1fr}
 }
 @media (max-width:560px){
 #app{padding:88px 11px 44px}
@@ -1709,6 +1711,7 @@ store.set(K_SEED, '1');
 /* ==================== СОСТОЯНИЕ ==================== */
 let role='none', room=null, me=null, uiScreen='landing';
 let hostUnlocked = KvizAuth.isHost();
+let hostIntent = 'host';
 const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12, mode:'solo', teamSize:4, teamsMax:8, teamScoring:'sum'};
 const joinState = {emoji:pick(EMO)};
 const lib = {search:'', sort:'name', section:'all', source:'all'};
@@ -2206,6 +2209,7 @@ return null;
 }
 /* ==================== ДОСТУП ВЕДУЩЕГО ==================== */
 function gotoHostSetup(){
+hostIntent = 'host';
 Music.stop();
 if (hostUnlocked) { uiScreen = 'setup'; render(true); return; }
 if (KVIZ_OPEN && !(window.KvizAuth && KvizAuth.me())) {
@@ -2244,8 +2248,9 @@ hostUnlocked = true;
 store.sset(K_HOK, '1');
 subscribeServerPacks();
 AudioFX.play('unlock');
-uiScreen = 'setup';
+uiScreen = (hostIntent === 'admin' && KvizAuth.me() && KvizAuth.me().role === 'owner') ? 'adminPanel' : 'setup';
 render(true);
+if (uiScreen === 'adminPanel') adminLoad();
 Confetti.burst(innerWidth/2, innerHeight*.3, 60);
 toast('Доступ открыт: ' + (KvizAuth.me() ? KvizAuth.me().name : login), 'ok');
 ymGoal('host_login');
@@ -2299,21 +2304,13 @@ try { const s = await fbDb.ref(statePath(p)).get(); if (!s.exists()) return p; }
 }
 return p;
 }
-async function createRoom(){
-if (!hostUnlocked) { gotoHostSetup(); return; }
-const src = findPack(setup.packId);
-if (!src || !src.questions.length) { toast('Сначала выберите набор вопросов', 'err'); uiScreen = 'pickPack'; render(true); return; }
-if (!src || !src.questions.length) { toast('В наборе нет вопросов', 'err'); return; }
-const errs = packErrors(src);
-if (errs.length) { toast('Вопрос ' + (errs[0].i+1) + ': ' + errs[0].msg + '. Откройте редактор', 'err', {label:'Открыть', cb:() => openEditor(src.id, errs[0].i)}); return; }
+async function startRoomFromPack(src, opts){
+opts = opts || {};
 let qs = src.questions.map(cleanQuestion);
-if (setup.shuffle) shuffleArr(qs);
-if (setup.limit > 0) qs = qs.slice(0, setup.limit);
+if (!opts.demo) { if (setup.shuffle) shuffleArr(qs); if (setup.limit > 0) qs = qs.slice(0, setup.limit); }
 if (src.final) qs.push(cleanQuestion(src.final));
 toast('Создаём комнату…', 'info');
-if (netMode === 'firebase') {
-for (const q of qs) for (const r of [q.image, q.answerImage, q.audio]) if (r && r.id) await Media.ensure(r.id);
-}
+if (netMode === 'firebase') { for (const q of qs) for (const r of [q.image, q.answerImage, q.audio]) if (r && r.id) await Media.ensure(r.id); }
 const pin = await freshPin();
 const secretQs = qs.map(q => ({ correct: Number(q.correct) || 0, fact: String(q.fact || '') }));
 if (netMode === 'firebase') {
@@ -2322,12 +2319,11 @@ catch(e){ toast('Не удалось защитить ответы на серв
 qs = qs.map(q => { const c = Object.assign({}, q); delete c.correct; delete c.fact; return c; });
 }
 room = {pin, packId:src.id, pack:{name:src.name, emoji:src.emoji, questions:qs, hasFinal:!!src.final}, timePerQ:setup.time, qDur:setup.time*1000,
-phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
+phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:opts.demo ? true : setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, demo:!!opts.demo, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
+room.mode = opts.demo ? 'solo' : setup.mode; room.teamSize = setup.teamSize; room.teamsMax = setup.teamsMax; room.teams = {}; room.teamScoring = setup.teamScoring; room.scoredCount = 0;
 hostSecret = secretQs.map(x => Number(x.correct) || 0);
-room.mode = setup.mode; room.teamSize = setup.teamSize; room.teamsMax = setup.teamsMax; room.teams = {};
-room.teamScoring = setup.teamScoring; room.scoredCount = 0;
-role = 'host'; me = null;
 room.factCount = secretQs.filter(x => String(x.fact || '').trim()).length;
+role = 'host'; me = null;
 store.sset(S_HOST, pin);
 hostSyncOk = false; hostSyncError = '';
 if (netMode === 'firebase') {
@@ -2343,16 +2339,39 @@ toast('Комната не записана на сервер: игроки с �
 attachHost();
 }
 save();
-if (setup.bots > 0) addBots(setup.bots, true);
+addBots(opts.demo ? 2 : setup.bots, true);
 render(true);
 toast('Комната создана! PIN: ' + pin, 'ok');
-ymGoal('room_created');
+}
+async function createRoom(){
+if (!hostUnlocked) { gotoHostSetup(); return; }
+const src = findPack(setup.packId);
+if (!src || !src.questions.length) { toast('Сначала выберите набор вопросов', 'err'); uiScreen = 'pickPack'; render(true); return; }
+const errs = packErrors(src);
+if (errs.length) { toast('Вопрос ' + (errs[0].i+1) + ': ' + errs[0].msg + '. Откройте редактор', 'err', {label:'Открыть', cb:() => openEditor(src.id, errs[0].i)}); return; }
+await startRoomFromPack(src, {});
+}
+async function createDemoRoom(){
+if (netMode !== 'firebase') { toast('Демо-игра требует связи с сервером', 'err'); return; }
+if (!KvizAuth.isHost()) {
+try { await KvizAuth.guestLogin(); hostUnlocked = true; store.sset(K_HOK, '1'); subscribeServerPacks(); }
+catch(e){ toast('Демо-игра доступна в открытом режиме или после входа администратора', 'err'); return; }
+}
+const pool = shuffleArr(allPacks().filter(p => p.questions && p.questions.length));
+const chosen = pool.slice(0, 5);
+if (!chosen.length) { toast('Нет наборов для демо-игры', 'err'); return; }
+let qs = [];
+chosen.forEach(p => { qs = qs.concat(shuffleArr(p.questions.slice()).slice(0, 3)); });
+qs = shuffleArr(qs);
+const src = { id: 'demo-' + uid(), name: 'Демо-микс · ' + chosen.map(p => p.name).join(', ').slice(0, 40), emoji: '🎲', questions: qs, final: null };
+await startRoomFromPack(src, { demo: true });
 }
 function addBots(n, silent){
-if (playersArr().length >= 24) { toast('Достаточно игроков', 'info'); return; }
+const cap = (room && room.demo) ? 5 : 24;
+if (playersArr().length >= cap) { toast('Достаточно игроков', 'info'); return; }
 const used = {};
 playersArr().forEach(p => used[p.name] = 1);
-for (let i = 0; i < n && playersArr().length < 24; i++) {
+for (let i = 0; i < n && playersArr().length < cap; i++) {
 const name = BOT_NAMES.find(x => !used[x]) || ('Бот-' + randInt(10,99));
 used[name] = 1;
 const id = 'bot-' + uid();
@@ -2498,6 +2517,7 @@ if (a.type === 'join' || a.type === 'ping') {
 let p = room.players[a.pid];
 const cleanName = (String(a.name || '').trim() || 'Игрок').slice(0, 16);
 if (!p) {
+if (room.demo && playersArr().length >= 5) return;
 if (playersArr().filter(x => !x.bot).length >= MAX_HUMANS) return;
 p = {id:a.pid, name:(cleanName.length >= 3 ? cleanName : 'Игрок'), emoji:EMO.indexOf(a.emoji) >= 0 ? a.emoji : '\u{1F3B2}', bot:false,
 score:0, streak:0, answer:null, lastDelta:0, lastCorrect:null, lastSeen:now, teamId:null};
@@ -3093,7 +3113,7 @@ body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button
 }
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Панель администратора 🛡</h2><p class="screen-sub in" style="--i:0">Вы вошли как ' + esc(me.name || '') + ' (' + esc(me.login || '') + ')</p>'
 + '<div class="net-row in" style="--i:0"><span class="chip ' + (KVIZ_OPEN ? 'chip--ok' : 'chip--warn') + '">Режим сайта: ' + (KVIZ_OPEN ? '🌍 открыт' : '🔒 закрыт') + '</span><button class="btn btn--ghost btn--sm" type="button" data-action="mode-toggle">' + (KVIZ_OPEN ? 'Закрыть для гостей' : 'Открыть для гостей') + '</button></div>'
-+ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'submod' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="submod">📨 Модерация</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="diag">🩺 Диагностика</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
++ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'submod' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="submod">📨 Модерация</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="diag">🩺 Диагностика</button><button class="btn btn--ghost btn--sm" type="button" data-action="admin-logout">🚪 Выйти</button><button class="btn btn--danger btn--sm" type="button" data-action="admin-logout-full">🔥 Выйти и забыть пароль</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
 + body + '</div>';
 }
 function mountAdminPanel(){ Music.stop(); }
@@ -3126,6 +3146,8 @@ return '<div class="screen" style="max-width:860px">'
 + '<button class="role-card role-card--player in" style="--i:3" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📱</div><div class="rc-title">Я игрок</div><div class="rc-text">Войти по PIN или QR-коду</div></button></div>'
 + '<button class="lib-banner in" style="--i:4" type="button" data-action="go-packs">📚 Библиотека наборов вопросов · ' + total + ' наборов · ' + qs + ' вопросов</button>'
 + '<button class="create-banner in" style="--i:5" type="button" data-action="new-pack">✍ Создать свой набор вопросов и отправить на модерацию</button>'
++ '<div class="tri-row in" style="--i:6"><button class="btn btn--ghost btn--big" style="width:100%" type="button" data-action="invite-open">🎟 Активировать приглашение</button><button class="btn btn--ghost btn--big" style="width:100%" type="button" data-action="request-check">🔎 Проверить заявку</button><button class="btn btn--ghost btn--big" style="width:100%" type="button" data-action="request-open">📨 Запросить доступ</button></div>'
++ '<button class="btn btn--primary btn--big btn--block in" style="--i:7;margin-bottom:1rem" type="button" data-action="demo-game">🎲 Демо-игра — 5 случайных наборов, до 5 игроков</button>'
 + '<div class="net-row in" style="--i:6">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
 + '<p class="foot-note in" style="--i:7">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop@yandex.ru</p></div>';
 }
@@ -3980,7 +4002,7 @@ else if (a === 'request-open') openModal({ title:'Запросить досту�
 else if (a === 'request-check') openModal({ title:'Проверить заявку', html:'<input class="input" id="rqTicket" placeholder="Номер заявки REQ-XXXX-XXXX" autocapitalize="characters">', ok:'Проверить', cb:async () => { try { const r = await KvizAuth.pub('request-status', { ticket: byId('rqTicket').value }); const txt = r.status === 'pending' ? 'Заявка на рассмотрении. Ожидайте решения владельца.' : r.status === 'rejected' ? 'Заявка отклонена.' : 'Заявка одобрена! Ваш пригласительный код:'; const hasCode = r.status === 'approved' && r.inviteCode && !r.inviteUsed; openModal({ title:'Статус заявки', html:'<p>' + txt + '</p>' + (r.status === 'approved' && r.inviteCode ? '<pre class="diag-rules">' + esc(r.inviteCode) + '</pre><p class="hint">' + (r.inviteUsed ? 'Приглашение уже использовано.' : 'Введите этот код в форме «Активировать приглашение» на экране входа.') + '</p>' : ''), ok: hasCode ? 'Копировать код' : 'Закрыть', cb: hasCode ? () => copyText(r.inviteCode, 'Код скопирован') : null }); } catch(e){ toast('Заявка не найдена: проверьте номер', 'err'); } } });
 else if (a === 'request-approve') KvizAuth.call('request-decide', { id, decision: 'approve' }).then(r => { openModal({ title:'Заявка одобрена', html:'<p>Передайте заявителю пригласительный код (он также увидит его при проверке номера заявки):</p><pre class="diag-rules">' + esc(r.inviteCode) + '</pre>', ok:'Копировать', cb:() => copyText(r.inviteCode, 'Код скопирован') }); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'request-reject') openModal({ title:'Отклонить заявку?', text:'Заявитель увидит статус «отклонена» при проверке номера заявки.', ok:'Отклонить', danger:true, cb:async () => { try { await KvizAuth.call('request-decide', { id, decision: 'reject' }); toast('Заявка отклонена', 'info'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
-else if (a === 'go-host-admin') { Music.stop(); uiScreen = 'hostLogin'; render(true); }
+else if (a === 'go-host-admin') { Music.stop(); hostIntent = 'admin'; uiScreen = 'hostLogin'; render(true); }
 else if (a === 'mode-toggle') openModal({ title: KVIZ_OPEN ? 'Закрыть сайт для гостей?' : 'Открыть сайт для гостей?', text: KVIZ_OPEN ? 'Идущие гостевые игры доиграют, но новые комнаты без пароля станут недоступны.' : 'Любой посетитель сможет создавать комнаты и вести игры без пароля. Серверные наборы останутся для гостей только для чтения, медиа — с квотой 15 файлов / 30 МБ, гостевых комнат — до 20 одновременно.', ok: KVIZ_OPEN ? 'Закрыть' : 'Открыть', danger: KVIZ_OPEN, cb:async () => { try { await KvizAuth.call('set-access-mode', { mode: KVIZ_OPEN ? 'closed' : 'open' }); refreshMode(); render(true); toast('Режим сайта обновлён', 'ok'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'set-section') { lib.section = btn.dataset.s; render(true); }
 else if (a === 'set-source') { lib.source = btn.dataset.s; render(true); }
@@ -4015,6 +4037,9 @@ else if (a === 'team-create') openModal({ title:'Новая команда', htm
 else if (a === 'team-size-step') { setup.teamSize = clamp(setup.teamSize + Number(btn.dataset.d), 1, 12); render(true); }
 else if (a === 'team-max-step') { setup.teamsMax = clamp(setup.teamsMax + Number(btn.dataset.d), 2, 24); render(true); }
 else if (a === 'set-teamscoring') { setup.teamScoring = btn.dataset.s; render(true); }
+else if (a === 'admin-logout') { uiScreen = 'landing'; Music.stop(); render(true); toast('Вы вышли из панели администратора', 'info'); }
+else if (a === 'admin-logout-full') { lockHost(); toast('Сессия завершена: пароль и токен удалены с устройства', 'info'); }
+else if (a === 'demo-game') createDemoRoom();
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
