@@ -2546,22 +2546,42 @@ joiningBusy = true;
 err.textContent = 'Ищем комнату…';
 const r = await fetchRoom(pin);
 if (!r) { joiningBusy = false; return fail(lastFetchError || 'Комната ' + pin + ' не найдена на сервере. Проверьте PIN и что ведущий держит вкладку открытой.'); }
-me = {id:uid(), pin, name:name.slice(0,16), emoji:joinState.emoji};
+if (r.mode === 'teams') {
+pendingJoin = {pin, name:name.slice(0,16), emoji:joinState.emoji, room:r};
+joiningBusy = false; uiScreen = 'teamPick'; render(true); return;
+}
+await finishJoin(null, null);
+}
+async function finishJoin(teamId, newTeam){
+const pj = pendingJoin;
+const pin = pj ? pj.pin : (byId('pinInput') ? byId('pinInput').value.trim() : '');
+const name = pj ? pj.name : (byId('nameInput') ? byId('nameInput').value.trim().slice(0,16) : '');
+const emoji = pj ? pj.emoji : joinState.emoji;
+pendingJoin = null;
+me = {id:uid(), pin, name, emoji};
 store.sset(S_ME, JSON.stringify(me));
 role = 'player'; room = null; joinedOnce = false; endedFlag = false; connLost = false;
 render(true); subscribePlayer();
-const sent = await playerSend({id:uid(), type:'join', pid:me.id, name:me.name, emoji:me.emoji});
-if (!sent) {
-clearTimeout(joinT); goHome(true); uiScreen = 'join'; render(true);
-byId('joinErr').textContent = 'Не удалось отправить вход в комнату. Проверьте связь с сервером и попробуйте ещё раз.';
-joiningBusy = false;
-return;
-}
+const payload = {id:uid(), type:'join', pid:me.id, name:me.name, emoji:me.emoji};
+if (teamId) payload.teamId = teamId;
+if (newTeam) payload.newTeam = newTeam;
+const sent = await playerSend(payload);
+if (!sent) { clearTimeout(joinT); goHome(true); uiScreen = 'join'; render(true); byId('joinErr').textContent = 'Не удалось отправить вход в комнату. Проверьте связь с сервером и попробуйте ещё раз.'; joiningBusy = false; return; }
 clearTimeout(joinT);
-joinT = setTimeout(() => {
-if (role === 'player' && !joinedOnce) { toast('Не удалось подключиться к комнате', 'err'); goHome(true); uiScreen = 'join'; render(true); }
-}, 12000);
+joinT = setTimeout(() => { if (role === 'player' && !joinedOnce) { toast('Не удалось подключиться к комнате', 'err'); goHome(true); uiScreen = 'join'; render(true); } }, 12000);
 joiningBusy = false;
+}
+function tplTeamPick(){
+const r = pendingJoin ? pendingJoin.room : null;
+if (!r) return tplJoin();
+const ts = Object.keys(r.teams || {}).map(k => r.teams[k]);
+const cards = ts.map(t => {
+const full = (t.memberIds||[]).length >= (r.teamSize||4);
+return '<button class="team-card' + (full?' full':'') + '" type="button" data-action="team-join" data-id="' + esc(t.id) + '" ' + (full?'disabled':'') + '><div class="team-emoji">' + esc(t.emoji) + '</div><div class="team-name">' + esc(t.name) + '</div><div class="hint">' + (t.memberIds||[]).length + ' / ' + (r.teamSize||4) + ' человек</div></button>';
+}).join('');
+return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--i:0">Выберите команду 👥</h2><p class="screen-sub in" style="--i:0">Комната ' + esc(pendingJoin.pin) + ' · командный режим</p>'
++ '<div class="team-grid">' + (cards || '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">👥</div>Команд пока нет — создайте первую</div>') + '</div>'
++ '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="team-back">← Назад</button><button class="btn btn--primary btn--big" type="button" data-action="team-create">＋ Создать команду</button></div></div>';
 }
 function applyState(r){
 if (role !== 'player' || !me || !r || r.pin !== me.pin || endedFlag) return;
@@ -3322,17 +3342,28 @@ return '<div class="screen"><div class="qtop in" style="--i:0"><div class="qmeta
 + '<div class="center-cta in" style="--i:6;flex-direction:column;gap:.6rem"><span class="chip" id="autoChipR" ' + (room.auto ? '' : 'hidden') + '></span><button class="btn btn--primary btn--big" type="button" data-action="to-board">' + nextLabel + '</button></div></div>';
 }
 function tplBoard(isHost){
-const s = sortedPlayers(), last = room.qIndex + 1 >= packLen();
-const rows = s.map((p,i) => boardRowHTML(p,i,isHost)).join('');
+const teams = room.mode === 'teams';
+const view = teams ? boardView : 'solo';
+const last = room.qIndex + 1 >= packLen();
+let rows;
+if (view === 'teams'){
+const ts = sortedTeams(), max = Math.max(1, ts[0] ? ts[0].score : 0), medals = ['🥇','','🥉'];
+rows = ts.map((t,i) => {
+const members = (t.memberIds||[]).map(id => room.players[id]).filter(Boolean);
+return '<div class="brow' + (i===0?' top1':'') + ' in" style="--i:' + Math.min(i,12) + '"><span class="rank">' + (medals[i]||('#'+(i+1))) + '</span><span class="avatar">' + esc(t.emoji) + '</span><div class="b-main"><div class="b-name">' + esc(t.name) + ' <span class="hint">(' + members.length + ')</span></div><div class="bar"><i style="--w:' + Math.max(5,Math.round((t.score||0)/max*100)) + '%;--i:' + Math.min(i,12) + '"></i></div><div class="hint" style="margin-top:4px">' + members.map(m => esc(m.emoji)+' '+esc(m.name)).join(' · ') + '</div></div><div class="b-score"><b>' + (t.score||0) + '</b></div></div>';
+}).join('');
+} else rows = sortedPlayers().map((p,i) => boardRowHTML(p,i,isHost)).join('');
+const toggle = teams ? '<div class="net-row" style="margin:0 0 .8rem"><button class="chip chip--pin' + (view==='teams'?' chip--ok':'') + '" type="button" data-action="board-view" data-v="teams">👥 Команды</button><button class="chip chip--pin' + (view==='solo'?' chip--ok':'') + '" type="button" data-action="board-view" data-v="solo">👤 Личный</button></div>' : '';
 const foot = isHost
 ? '<div class="center-cta" style="flex-direction:column;gap:.6rem"><span class="chip" id="autoChipB" ' + (room.auto ? '' : 'hidden') + '></span><button class="btn btn--primary btn--big" type="button" data-action="next-q">' + (last ? 'Показать финал 🏆' : 'Следующий вопрос →') + '</button></div>'
 : '<div class="center-cta" style="flex-direction:column;align-items:center;gap:.6rem"><span class="chip chip--vio">Ваше место: #' + myPlace() + '</span>' + (room.auto && room.boardUntil ? '<span class="chip chip--vio" id="autoChipPB">⏭</span>' : '<span class="hint">Ждём ведущего…</span>') + '</div>';
-return '<div class="screen screen--narrow" style="max-width:680px"><h2 class="screen-title in" style="--i:0">Таблица лидеров 🏆</h2><p class="screen-sub in" style="--i:0">После вопроса ' + (room.qIndex+1) + ' из ' + packLen() + '</p><div class="board">' + rows + '</div>' + foot + '</div>';
+return '<div class="screen screen--narrow" style="max-width:680px"><h2 class="screen-title in" style="--i:0">Таблица лидеров 🏆</h2><p class="screen-sub in" style="--i:0">После вопроса ' + (room.qIndex+1) + ' из ' + packLen() + '</p>' + toggle + '<div class="board">' + rows + '</div>' + foot + '</div>';
 }
 function tplHostFinal(){
-const s = sortedPlayers();
-const rows = s.map((p,i) => boardRowHTML(p,i,true)).join('');
-return '<div class="screen screen--narrow" style="max-width:680px"><h2 class="screen-title in" style="--i:0">Финал! 🏆</h2><p class="screen-sub in" style="--i:0">' + esc(room.pack.emoji) + ' ' + esc(room.pack.name) + ' · ' + packLen() + ' вопросов</p>'
+const teams = room.mode === 'teams';
+const s = teams ? sortedTeams() : sortedPlayers();
+const rows = teams ? s.map((t,i) => '<div class="brow' + (i===0?' top1':'') + '"><span class="rank">' + (['🥇','','🥉'][i]||('#'+(i+1))) + '</span><span class="avatar">' + esc(t.emoji) + '</span><div class="b-main"><div class="b-name">' + esc(t.name) + '</div></div><div class="b-score"><b>' + (t.score||0) + '</b></div></div>').join('') : s.map((p,i) => boardRowHTML(p,i,true)).join('');
+return '<div class="screen screen--narrow" style="max-width:680px"><h2 class="screen-title in" style="--i:0">Финал! 🏆</h2><p class="screen-sub in" style="--i:0">' + esc(room.pack.emoji) + ' ' + esc(room.pack.name) + ' · ' + packLen() + ' вопросов' + (teams ? ' · командный зачёт' : '') + '</p>'
 + podiumHTML(s) + '<div class="board">' + rows + '</div><div class="final-cta"><button class="btn btn--primary btn--big" type="button" data-action="replay">Сыграть ещё раз 🔄</button><button class="btn btn--danger" type="button" data-action="close-room">Закрыть комнату</button></div></div>';
 }
 function tplPlayerLobby(){
@@ -3367,10 +3398,14 @@ return '<div class="screen screen--narrow">' + aImgHTML(q,0)
 + (room.auto && room.revealUntil ? '<div class="center-cta in" style="--i:3;margin-top:1.1rem"><span class="chip chip--vio" id="autoChipP">⏭</span></div>' : '<p class="hint in" style="--i:3;text-align:center;margin-top:1.1rem">Ждём ведущего…</p>') + '</div>';
 }
 function tplPlayerFinal(){
-const s = sortedPlayers(), pl = myPlace(), p = room.players[me.id] || {score:0};
-const msg = pl === 1 ? 'Чемпион! 👑' : (pl <= 3 ? 'Подиум! 🏆' : 'Отличная игра! ⚡');
-const rows = s.map((x,i) => boardRowHTML(x,i,false)).join('');
-return '<div class="screen screen--narrow" style="max-width:680px"><div class="card place-card in" style="--i:0"><span class="chip">Ваше место</span><div class="place-num">#' + pl + ' <span style="font-size:.45em;color:var(--muted)">из ' + s.length + '</span></div><div class="place-msg">' + msg + '</div><div class="place-score">' + p.score + ' очков</div></div>'
+const teams = room.mode === 'teams';
+const s = teams ? sortedTeams() : sortedPlayers();
+const myTeam = teams && me && room.players[me.id] ? room.teams[room.players[me.id].teamId] : null;
+const pl = teams ? (myTeam ? sortedTeams().findIndex(t => t.id === myTeam.id) + 1 : s.length) : myPlace();
+const p = room.players[me.id] || {score:0};
+const msg = pl === 1 ? 'Чемпионы! 👑' : (pl <= 3 ? 'Подиум! 🏆' : 'Отличная игра! ⚡');
+const rows = teams ? s.map((t,i) => '<div class="brow' + (i===0?' top1':'') + (myTeam && t.id===myTeam.id?' me':'') + '"><span class="rank">' + (['🥇','','🥉'][i]||('#'+(i+1))) + '</span><span class="avatar">' + esc(t.emoji) + '</span><div class="b-main"><div class="b-name">' + esc(t.name) + '</div></div><div class="b-score"><b>' + (t.score||0) + '</b></div></div>').join('') : s.map((x,i) => boardRowHTML(x,i,false)).join('');
+return '<div class="screen screen--narrow" style="max-width:680px"><div class="card place-card in" style="--i:0"><span class="chip">' + (teams ? 'Место вашей команды' : 'Ваше место') + '</span><div class="place-num">#' + pl + ' <span style="font-size:.45em;color:var(--muted)">из ' + s.length + '</span></div><div class="place-msg">' + msg + '</div><div class="place-score">' + (teams && myTeam ? (myTeam.score||0) + ' очков команды · вы: ' + p.score : p.score + ' очков') + '</div></div>'
 + podiumHTML(s) + '<div class="board">' + rows + '</div><div class="center-cta"><button class="btn btn--primary btn--big" type="button" data-action="player-home">На главную 🏠</button></div></div>';
 }
 function tplJoining(){ return '<div class="screen screen--narrow screen--center"><div class="spin"></div><p class="cd-hint">Подключаемся к комнате ' + (me ? esc(me.pin) : '') + '…</p></div>'; }
@@ -3386,6 +3421,7 @@ if (role === 'none') {
 if (uiScreen === 'hostLogin') return {key:'hostLogin', html:tplHostLogin(), mount:mountHostLogin};
 if (uiScreen === 'setup') return {key:'setup-' + setup.packId, html:tplSetup(), mount:mountSetup};
 if (uiScreen === 'join') return {key:'join', html:tplJoin(), mount:mountJoin};
+if (uiScreen === 'teamPick' && pendingJoin) return {key:'teamPick', html:tplTeamPick()};
 if (uiScreen === 'adminPanel' && hostUnlocked && window.KvizAuth && KvizAuth.me() && KvizAuth.me().role === 'owner') return {key:'admin', html:tplAdminPanel(), mount:mountAdminPanel};
 if (uiScreen === 'myPacks') return {key:'myPacks', html:tplMyPacks()};
 if (uiScreen === 'pickPack') return {key:'pick-' + setup.packId + '-' + lib.section, html:tplPickPack()};
@@ -3527,6 +3563,7 @@ if (role === 'host' && room) c.innerHTML = '<button class="chip chip--pin" type=
 else if (role === 'player' && me) c.innerHTML = '<span class="chip">' + esc(me.emoji) + ' ' + esc(me.name) + '</span>';
 else if (uiScreen === 'editor' && editor.pack) c.innerHTML = '<span class="chip">✎ ' + esc(editor.pack.name) + '</span>';
 else if (uiScreen === 'packs') c.innerHTML = '<span class="chip">📚 Наборы вопросов</span>';
+else if (uiScreen === 'teamPick') c.innerHTML = '<span class="chip">👥 Выбор команды</span>';
 else if (uiScreen === 'pickPack') c.innerHTML = '<span class="chip">📚 Выбор вопросов</span>';
 else if (uiScreen === 'myPacks') c.innerHTML = '<span class="chip">📨 Мои заявки</span>';
 else if (uiScreen === 'adminPanel') c.innerHTML = '<span class="chip">🛡 Панель администратора</span>';
@@ -3944,6 +3981,13 @@ else if (a === 'set-range') { adminUI.range = btn.dataset.r; render(true); }
 else if (a === 'invite-delete') openModal({ title:'Удалить приглашение ' + id + '?', text:'Карточка исчезнет из истории. Неиспользованный код перестанет работать.', ok:'Удалить', danger:true, cb:async () => { try { await KvizAuth.call('invite-delete', { code: id }); toast('Приглашение удалено из истории', 'info'); adminLoad(); } catch(e){ toast(fbErrText(e), 'err'); } } });
 else if (a === 'request-delete') openModal({ title:'Удалить заявку из истории?', text:'Заявка и её номер удалятся безвозвратно. Аккаунты, созданные по её приглашению, останутся.', ok:'Удалить', danger:true, cb:async () => { try { await KvizAuth.call('request-delete', { id }); toast('Заявка удалена из истории', 'info'); adminLoad(); } catch(e){ toast(fbErrText(e), 'err'); } } });
 else if (a === 'submod-delete') openModal({ title:'Удалить заявку на набор?', text:'Карточка модерации удалится из истории. Опубликованный набор, если он был создан по ней, останется в библиотеке.', ok:'Удалить', danger:true, cb:async () => { try { await KvizAuth.call('pack-submission-delete', { id }); toast('Карточка модерации удалена', 'info'); adminLoad(); } catch(e){ toast(fbErrText(e), 'err'); } } });
+else if (a === 'set-mode') { setup.mode = btn.dataset.m; render(true); }
+else if (a === 'set-teamsize') { setup.teamSize = Number(btn.dataset.n); render(true); }
+else if (a === 'set-teamsmax') { setup.teamsMax = Number(btn.dataset.n); render(true); }
+else if (a === 'board-view') { boardView = btn.dataset.v; render(true); }
+else if (a === 'team-join') finishJoin(id, null);
+else if (a === 'team-back') { pendingJoin = null; uiScreen = 'join'; render(true); }
+else if (a === 'team-create') openModal({ title:'Новая команда', html:'<input class="input" id="tmName" placeholder="Название команды" maxlength="20"><input class="input" id="tmEmoji" placeholder="Эмодзи (например 🚀)" maxlength="2" style="margin-top:8px">', ok:'Создать и войти', cb:() => { const n = byId('tmName').value.trim(); if (n.length < 2) { toast('Название команды: минимум 2 символа', 'err'); return; } finishJoin(null, {name:n, emoji:byId('tmEmoji').value.trim() || '🚩'}); } });
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
