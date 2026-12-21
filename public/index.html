@@ -510,6 +510,11 @@ button.opt:active{transform:scale(.97)}
 .team-emoji{font-size:2rem}
 .team-name{font-weight:800;margin:.3rem 0}
 @media (max-width:860px){.steps-strip{grid-template-columns:1fr}.step-card:not(:last-child)::after{content:'⌄';right:auto;left:50%;top:auto;bottom:-16px;transform:translateX(-50%)}}
+.team-lobby{border:1px solid var(--line);border-radius:14px;padding:.7rem .8rem;margin-bottom:.6rem;background:var(--surface)}
+.team-lobby-head{display:flex;align-items:center;gap:.5rem;margin-bottom:.5rem;flex-wrap:wrap}
+.team-lobby-head .team-emoji{font-size:1.3rem}
+.team-lobby-head b{font-weight:800}
+.team-lobby .players-chips{margin-bottom:0;min-height:0}
 @media (max-width:1000px){
 .editor-grid{grid-template-columns:1fr}
 .qlist-wrap{position:static}
@@ -1703,7 +1708,7 @@ store.set(K_SEED, '1');
 /* ==================== СОСТОЯНИЕ ==================== */
 let role='none', room=null, me=null, uiScreen='landing';
 let hostUnlocked = KvizAuth.isHost();
-const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12, mode:'solo', teamSize:4, teamsMax:8};
+const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12, mode:'solo', teamSize:4, teamsMax:8, teamScoring:'sum'};
 const joinState = {emoji:pick(EMO)};
 const lib = {search:'', sort:'name', section:'all', source:'all'};
 const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q', dirty:false, undo:[], focusAns:-1};
@@ -1735,7 +1740,13 @@ const playersArr = () => Object.keys(room.players).map(k => room.players[k]);
 const sortedPlayers = () => playersArr().sort((a,b) => b.score - a.score || String(a.name).localeCompare(String(b.name), 'ru'));
 const myPlace = () => sortedPlayers().findIndex(p => p.id === me.id) + 1;
 const teamArr = () => room && room.teams ? Object.keys(room.teams).map(k => room.teams[k]) : [];
-const sortedTeams = () => teamArr().sort((a,b) => (b.score||0)-(a.score||0) || String(a.name).localeCompare(String(b.name),'ru'));
+const teamMembers = t => (t.memberIds||[]).map(id => room.players[id]).filter(Boolean);
+const teamScore = t => {
+const ms = teamMembers(t);
+if ((room.teamScoring||'sum') === 'avg') { const n = Math.max(1, room.scoredCount||0); return Math.round(ms.reduce((s,p) => s + (p.score||0)/n, 0)); }
+return ms.reduce((s,p) => s + (p.score||0), 0);
+};
+const sortedTeams = () => teamArr().map(t => Object.assign({}, t, {score: teamScore(t)})).sort((a,b) => b.score-a.score || String(a.name).localeCompare(String(b.name),'ru'));
 function ensureTeam(name, emoji){
 room.teams = room.teams || {};
 const id = 't' + uid();
@@ -2313,6 +2324,7 @@ room = {pin, packId:src.id, pack:{name:src.name, emoji:src.emoji, questions:qs, 
 phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
 hostSecret = secretQs.map(x => Number(x.correct) || 0);
 room.mode = setup.mode; room.teamSize = setup.teamSize; room.teamsMax = setup.teamsMax; room.teams = {};
+room.teamScoring = setup.teamScoring; room.scoredCount = 0;
 role = 'host'; me = null;
 room.factCount = secretQs.filter(x => String(x.fact || '').trim()).length;
 store.sset(S_HOST, pin);
@@ -2423,9 +2435,9 @@ const delta = okc ? 500 + Math.round(500 * rem / dur) + bonus : 0;
 p.score += delta;
 p.streak = okc ? p.streak + 1 : 0;
 p.lastCorrect = okc; p.lastDelta = delta;
-if (room.mode === 'teams' && p.teamId && room.teams && room.teams[p.teamId]) room.teams[p.teamId].score = (room.teams[p.teamId].score||0) + delta;
 } else { p.streak = 0; p.lastCorrect = null; p.lastDelta = 0; }
 });
+room.scoredCount = (room.scoredCount||0) + 1;
 room.phase = 'reveal'; earlyRevealAt = 0;
 if (room.auto) room.revealUntil = serverNow() + (Number(room.autoReveal) || 12) * 1000;
 save(); render();
@@ -2457,6 +2469,7 @@ function toFinal(){ room.phase = 'final'; save(); render(); }
 function replay(){
 clearBots();
 playersArr().forEach(p => { p.score = 0; p.streak = 0; p.answer = null; p.lastDelta = 0; p.lastCorrect = null; });
+teamArr().forEach(t => { t.score = 0; }); room.scoredCount = 0;
 room.kicked = []; room.round++; room.qIndex = 0; room.phase = 'lobby'; earlyRevealAt = 0;
 save(); render(true);
 toast('Новый раунд! Очки сброшены', 'ok');
@@ -3152,7 +3165,8 @@ return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--
 + '<div class="hint" style="margin:.55rem 0 .4rem">Пауза на экране ответа (чтение факта):</div><div class="seg">' + [8,12,20].map(t => segBtnHTML(t, t + ' с', t === setup.autoReveal, 'set-autoreveal', 't')).join('') + '</div>'
 + '<div class="hint" style="margin:.55rem 0 .4rem">Пауза на таблице лидеров:</div><div class="seg">' + [5,8,12].map(t => segBtnHTML(t, t + ' с', t === setup.autoBoard, 'set-autoboard', 't')).join('') + '</div></div>'
 + '<div class="field"><span class="field-label">Режим игры</span><div class="seg">' + segBtnHTML('solo','👤 Одиночный', setup.mode==='solo', 'set-mode', 'm') + segBtnHTML('teams','👥 Командный', setup.mode==='teams', 'set-mode', 'm') + '</div>'
-+ (setup.mode==='teams' ? '<div class="hint" style="margin:.55rem 0 .4rem">Человек в команде:</div><div class="seg">' + [2,3,4,6].map(n => segBtnHTML(n, String(n), n===setup.teamSize, 'set-teamsize', 'n')).join('') + '</div><div class="hint" style="margin:.55rem 0 .4rem">Максимум команд:</div><div class="seg">' + [4,6,8,12].map(n => segBtnHTML(n, String(n), n===setup.teamsMax, 'set-teamsmax', 'n')).join('') + '</div>' : '') + '</div>'
++ (setup.mode==='teams' ? '<div class="field-row" style="margin-top:.7rem"><div class="field" style="margin-bottom:0"><label class="field-label" for="teamSizeInput">Человек в команде</label><div class="range-row"><button class="icon-mini" type="button" data-action="team-size-step" data-d="-1" aria-label="Меньше">−</button><input class="input" id="teamSizeInput" type="number" min="1" max="12" value="' + setup.teamSize + '" style="text-align:center;flex:1"><button class="icon-mini" type="button" data-action="team-size-step" data-d="1" aria-label="Больше">＋</button></div></div><div class="field" style="margin-bottom:0"><label class="field-label" for="teamMaxInput">Максимум команд</label><div class="range-row"><button class="icon-mini" type="button" data-action="team-max-step" data-d="-1" aria-label="Меньше">−</button><input class="input" id="teamMaxInput" type="number" min="2" max="24" value="' + setup.teamsMax + '" style="text-align:center;flex:1"><button class="icon-mini" type="button" data-action="team-max-step" data-d="1" aria-label="Больше">＋</button></div></div></div>'
++ '<div class="hint" style="margin:.55rem 0 .4rem">Подсчёт очков команды:</div><div class="seg">' + segBtnHTML('sum','Σ Сумма баллов', setup.teamScoring==='sum', 'set-teamscoring', 's') + segBtnHTML('avg','⌀ Среднее за вопрос', setup.teamScoring==='avg', 'set-teamscoring', 's') + '</div><p class="hint" style="margin-top:.4rem">Σ — сумма очков всех участников. ⌀ — сумма средних очков каждого участника за вопрос: выравнивает команды разного размера.</p>' : '') + '</div>'
 + '<div class="field"><span class="field-label">🤖 Боты-игроки</span><div class="range-row"><input type="range" id="botsRange" min="0" max="8" step="1" value="' + setup.bots + '" aria-label="Количество ботов"><span class="range-val" id="botsVal">' + setup.bots + '</span></div><p class="hint" style="margin-top:.5rem">Боты отвечают сами — удобно проверить набор перед игрой.</p></div>'
 + '<div class="net-row" style="justify-content:flex-start;margin-top:0">' + netStatusHTML() + '</div>'
 + '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button><button class="btn btn--primary btn--big" type="submit">Создать комнату 🎤</button></div>'
@@ -3283,11 +3297,20 @@ return '<div class="screen screen--narrow">' + fromQr
 }
 function chipsHTML(){
 const now = serverNow();
-return playersArr().map(p => {
+const chip = p => {
 const off = !p.bot && now - p.lastSeen > 15000;
 return '<span class="pchip' + (off ? ' off' : '') + '"><span>' + esc(p.emoji) + '</span><b>' + esc(p.name) + '</b>' + (p.bot ? '<i class="tag">бот</i>' : '')
 + '<button class="kick" type="button" data-action="remove-player" data-id="' + esc(p.id) + '" title="Удалить">✕</button></span>';
+};
+if (room.mode !== 'teams') return playersArr().map(chip).join('');
+const need = room.teamSize || 4;
+let html = teamArr().map(t => {
+const ms = teamMembers(t);
+return '<div class="team-lobby"><div class="team-lobby-head"><span class="team-emoji">' + esc(t.emoji) + '</span><b>' + esc(t.name) + '</b><span class="chip ' + (ms.length >= need ? 'chip--ok' : 'chip--warn') + '">' + ms.length + ' / ' + need + '</span></div><div class="players-chips">' + (ms.length ? ms.map(chip).join('') : '<span class="hint">Пока никого</span>') + '</div></div>';
 }).join('');
+const orphan = playersArr().filter(p => !p.teamId || !room.teams[p.teamId]);
+if (orphan.length) html += '<div class="team-lobby"><div class="team-lobby-head"><b>Без команды</b><span class="chip chip--warn">' + orphan.length + '</span></div><div class="players-chips">' + orphan.map(chip).join('') + '</div></div>';
+return html || '<span class="hint">Команд пока нет — игроки создадут их при входе.</span>';
 }
 function tplHostLobby(){
 const fb = netMode === 'firebase', m = packMediaCount(room.pack);
@@ -3500,7 +3523,7 @@ const now = serverNow();
 if (role === 'host' && room) {
 if (room.phase === 'lobby') {
 const ps = playersArr();
-const sig = JSON.stringify(ps.map(p => [p.id,p.name,p.emoji,p.bot,!p.bot && now-p.lastSeen>15000]));
+const sig = JSON.stringify([ps.map(p => [p.id,p.name,p.emoji,p.bot,p.teamId,!p.bot && now-p.lastSeen>15000]), teamArr().map(t => [t.id,t.name,t.emoji,(t.memberIds||[]).length])]);
 if (sig !== lastChipsSig) { lastChipsSig = sig; const c = byId('lobbyChips'); if (c) c.innerHTML = chipsHTML(); }
 const cnt = byId('lobbyCount'); if (cnt) cnt.textContent = ps.length;
 const b = byId('startBtn'); if (b) b.disabled = !ps.length;
@@ -3988,6 +4011,9 @@ else if (a === 'board-view') { boardView = btn.dataset.v; render(true); }
 else if (a === 'team-join') finishJoin(id, null);
 else if (a === 'team-back') { pendingJoin = null; uiScreen = 'join'; render(true); }
 else if (a === 'team-create') openModal({ title:'Новая команда', html:'<input class="input" id="tmName" placeholder="Название команды" maxlength="20"><input class="input" id="tmEmoji" placeholder="Эмодзи (например 🚀)" maxlength="2" style="margin-top:8px">', ok:'Создать и войти', cb:() => { const n = byId('tmName').value.trim(); if (n.length < 2) { toast('Название команды: минимум 2 символа', 'err'); return; } finishJoin(null, {name:n, emoji:byId('tmEmoji').value.trim() || '🚩'}); } });
+else if (a === 'team-size-step') { setup.teamSize = clamp(setup.teamSize + Number(btn.dataset.d), 1, 12); render(true); }
+else if (a === 'team-max-step') { setup.teamsMax = clamp(setup.teamsMax + Number(btn.dataset.d), 2, 24); render(true); }
+else if (a === 'set-teamscoring') { setup.teamScoring = btn.dataset.s; render(true); }
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
@@ -4001,6 +4027,8 @@ const t = e.target;
 if (t.name === 'pack') { setup.packId = t.value; render(true); }
 else if (t.id === 'shuffleChk') setup.shuffle = t.checked;
 else if (t.id === 'autoChk') setup.auto = t.checked;
+else if (t.id === 'teamSizeInput') { setup.teamSize = clamp(Number(t.value)||1, 1, 12); t.value = setup.teamSize; }
+else if (t.id === 'teamMaxInput') { setup.teamsMax = clamp(Number(t.value)||2, 2, 24); t.value = setup.teamsMax; }
 else if (t.id === 'packFile') { handleFiles(t.files); t.value = ''; }
 else if (t.id === 'mediaFile') { const f = t.files && t.files[0]; t.value = ''; handleMediaFile(f); }
 else if (t.id === 'bgmFile') { BgMusic.addFiles(t.files); t.value = ''; }
@@ -4013,6 +4041,8 @@ else if (t.dataset.f === 'correct') { pushUndo(); eq().correct = Number(t.value)
 document.addEventListener('input', e => {
 const t = e.target, f = t.dataset ? t.dataset.f : null;
 if (t.id === 'botsRange') { setup.bots = Number(t.value); byId('botsVal').textContent = setup.bots; return; }
+if (t.id === 'teamSizeInput') { setup.teamSize = clamp(Number(t.value)||1, 1, 12); return; }
+if (t.id === 'teamMaxInput') { setup.teamsMax = clamp(Number(t.value)||2, 2, 24); return; }
 if (t.id === 'pinInput') { t.value = t.value.replace(/\D/g, '').slice(0, 5); return; }
 if (t.id === 'hostPass') { const err = byId('hostPassErr'); if (err) err.textContent = ''; return; }
 if (t.id === 'musicVol') { Music.setVol(Number(t.value) / 100); return; }
