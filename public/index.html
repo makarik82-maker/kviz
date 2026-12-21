@@ -899,7 +899,13 @@ try {
 firebase.initializeApp(c);
 fbDb = firebase.database();
 netMode = 'firebase';
-fbDb.ref('.info/connected').on('value', s => { fbConnected = !!s.val(); });
+fbDb.ref('.info/connected').on('value', s => {
+const was = fbConnected;
+fbConnected = !!s.val();
+if (fbConnected && !was) probeServer();
+if (!fbConnected) netProbeOk = false;
+updateNetStatus();
+});
 fbDb.ref('.info/serverTimeOffset').on('value', s => { fbTimeOffset = Number(s.val()) || 0; });
 } catch(e){ netMode = 'local'; }
 }
@@ -2925,12 +2931,37 @@ syncFactStat();
 }
 function updatePreview(){ const b = byId('previewBox'); if (b) { b.innerHTML = previewHTML(); hydrateMedia(b); } }
 /* ==================== HTML-ХЕЛПЕРЫ ==================== */
+let netProbeOk = false, netProbeTried = false, netPingMs = 0, lastNetCheck = 0, lastNetProbe = 0;
+function netState(){
+if (netMode !== 'firebase') return {cls:'chip--warn', txt:'💻 Локальный режим', ping:'—'};
+if (fbConnected && netProbeOk) return {cls:'chip--ok', txt:'🟢 Серверы онлайн', ping:Math.max(1, Math.round(netPingMs)) + ' мс'};
+if (!netProbeTried || !fbConnected) return {cls:'', txt:'⏳ Проверяем связь…', ping:'—'};
+return {cls:'chip--warn', txt:'🟡 Нет связи', ping:'—'};
+}
 function netStatusHTML(){
-const ok = netMode === 'firebase' && fbConnected;
-const secure = location.protocol === 'https:';
-return '<span class="chip ' + (ok ? 'chip--ok' : 'chip--warn') + '">' + (ok ? '🟢 Серверы онлайн' : '🟡 Нет связи') + '</span>'
-+ '<span class="chip">📶 Пинг: ' + Math.max(0, Math.round(Math.abs(fbTimeOffset))) + ' мс</span>'
-+ '<span class="chip ' + (secure ? 'chip--ok' : 'chip--warn') + '">' + (secure ? '🛡 Безопасное соединение' : '⚠ Не HTTPS') + '</span>';
+const secure = location.protocol === 'https:', s = netState();
+return '<span class="chip ' + s.cls + '" id="netConnChip">' + s.txt + '</span>'
++ '<span class="chip" id="netPingChip">📶 Пинг: ' + s.ping + '</span>'
++ '<span class="chip ' + (secure ? 'chip--ok' : 'chip--warn') + '" id="netSecChip">' + (secure ? '🛡 Безопасное соединение' : '⚠ Не HTTPS') + '</span>';
+}
+function updateNetStatus(){
+const c = byId('netConnChip'), p = byId('netPingChip');
+if (!c && !p) return;
+const s = netState();
+if (c) { c.className = 'chip ' + s.cls; c.textContent = s.txt; }
+if (p) p.textContent = '📶 Пинг: ' + s.ping;
+}
+async function probeServer(){
+if (netMode !== 'firebase' || !(window.KvizAuth && KvizAuth.pub)) { netProbeTried = true; netProbeOk = false; updateNetStatus(); return; }
+try {
+await withTimeout(KvizAuth.pub('ping'), 9000);
+const t0 = Date.now();
+await withTimeout(KvizAuth.pub('ping'), 6000);
+netPingMs = Date.now() - t0;
+netProbeOk = true;
+} catch(e){ netProbeOk = false; }
+netProbeTried = true;
+updateNetStatus();
 }
 function packRadioHTML(p){
 const m = packMediaCount(p);
@@ -3749,6 +3780,8 @@ if (now - lastHB > 2500) { lastHB = now; save(); }
 if (now - lastDyn > 1000) { lastDyn = now; updateDynamic(); }
 }
 connTick(now);
+if (now - lastNetCheck > 700) { lastNetCheck = now; updateNetStatus(); }
+if (now - lastNetProbe > 30000) { lastNetProbe = now; probeServer(); }
 BgMusic.sync();
 updateTimers(now);
 updateMusicProgress();
@@ -4161,6 +4194,7 @@ Confetti.init();
 NY.init();
 Media.init();
 initFirebase();
+probeServer();
 subscribeServerPacks();
 refreshMode();
 BgMusic.init();
@@ -4177,6 +4211,7 @@ if (setup.packId && !findPack(setup.packId)) setup.packId = '';
 lastNavKey = navKey(); lastNavRoleNone = role === 'none'; navStack = [lastNavKey];
 try { history.replaceState({kvizNav:1}, ''); } catch(e){}
 render(true);
+updateNetStatus();
 setInterval(playerPing, 5000);
 setInterval(refreshMode, 60000);
 requestAnimationFrame(loop);
