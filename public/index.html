@@ -1719,6 +1719,7 @@ const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q
 let joinedOnce=false, endedFlag=false, endInfo={}, connLost=false, wasBad=false, joiningBusy=false;
 let localAnswer=null, lastQKey='', poppedQk='', lastTickSec=null, cdLast=null;
 let hostSecret = [];
+let demoPool = [];
 let pendingJoin = null, boardView = 'teams';
 const SHOW_BGM = false;
 const MAX_HUMANS = 24;
@@ -2354,17 +2355,23 @@ await startRoomFromPack(src, {});
 async function createDemoRoom(){
 if (netMode !== 'firebase') { toast('Демо-игра требует связи с сервером', 'err'); return; }
 if (!KvizAuth.isHost()) {
-try { await KvizAuth.guestLogin(); hostUnlocked = true; store.sset(K_HOK, '1'); subscribeServerPacks(); }
-catch(e){ toast('Демо-игра доступна в открытом режиме или после входа администратора', 'err'); return; }
+try { await KvizAuth.demoLogin(); hostUnlocked = true; store.sset(K_HOK, '1'); }
+catch(e){ toast('Не удалось запустить демо: ' + (e.code || e), 'err'); return; }
 }
-const pool = shuffleArr(allPacks().filter(p => p.questions && p.questions.length));
-const chosen = pool.slice(0, 5);
-if (!chosen.length) { toast('Нет наборов для демо-игры', 'err'); return; }
-let qs = [];
-chosen.forEach(p => { qs = qs.concat(shuffleArr(p.questions.slice()).slice(0, 3)); });
-qs = shuffleArr(qs);
-const src = { id: 'demo-' + uid(), name: 'Демо-микс · ' + chosen.map(p => p.name).join(', ').slice(0, 40), emoji: '🎲', questions: qs, final: null };
-await startRoomFromPack(src, { demo: true });
+subscribeServerPacks();
+let packs = allPacks().filter(p => p.questions && p.questions.length);
+if (fbDb) {
+try {
+const s = await withTimeout(fbDb.ref('kviz/packs').get(), 8000);
+const v = s.val() || {};
+const srv = Object.keys(v).map(k => v[k]).filter(p => p && p.questions && p.questions.length);
+if (srv.length) packs = srv;
+} catch(e){}
+}
+demoPool = shuffleArr(packs).slice(0, 5);
+if (!demoPool.length) { toast('Нет наборов для демо-игры', 'err'); return; }
+const cards = demoPool.map(p => '<button class="btn btn--ghost btn--block" style="margin-bottom:8px;text-align:left" type="button" data-action="demo-pick" data-id="' + esc(p.id) + '">' + esc(p.emoji) + ' ' + esc(p.name) + ' · ' + packTotal(p) + ' вопр.</button>').join('');
+openModal({ title:'🎲 Демо-игра: выберите набор', wide:true, html:'<p class="hint" style="margin-bottom:.8rem">До 5 игроков. При каждом запуске демо — новые 5 случайных наборов.</p>' + cards, ok:'Закрыть', cancel:'Закрыть' });
 }
 function addBots(n, silent){
 const cap = (room && room.demo) ? 5 : 24;
@@ -3146,8 +3153,7 @@ return '<div class="screen" style="max-width:860px">'
 + '<button class="role-card role-card--player in" style="--i:3" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📱</div><div class="rc-title">Я игрок</div><div class="rc-text">Войти по PIN или QR-коду</div></button></div>'
 + '<button class="lib-banner in" style="--i:4" type="button" data-action="go-packs">📚 Библиотека наборов вопросов · ' + total + ' наборов · ' + qs + ' вопросов</button>'
 + '<button class="create-banner in" style="--i:5" type="button" data-action="new-pack">✍ Создать свой набор вопросов и отправить на модерацию</button>'
-+ '<div class="tri-row in" style="--i:6"><button class="btn btn--ghost btn--big" style="width:100%" type="button" data-action="invite-open">🎟 Активировать приглашение</button><button class="btn btn--ghost btn--big" style="width:100%" type="button" data-action="request-check">🔎 Проверить заявку</button><button class="btn btn--ghost btn--big" style="width:100%" type="button" data-action="request-open">📨 Запросить доступ</button></div>'
-+ '<button class="btn btn--primary btn--big btn--block in" style="--i:7;margin-bottom:1rem" type="button" data-action="demo-game">🎲 Демо-игра — 5 случайных наборов, до 5 игроков</button>'
++ '<button class="btn btn--primary btn--big btn--block in" style="--i:6;margin-bottom:1rem" type="button" data-action="demo-game">🎲 Демо-игра — выберите набор из 5 случайных, до 5 игроков</button>'
 + '<div class="net-row in" style="--i:6">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
 + '<p class="foot-note in" style="--i:7">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop@yandex.ru</p></div>';
 }
@@ -3165,7 +3171,10 @@ return '<div class="screen screen--narrow" style="max-width:470px">'
 + '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button>'
 + '<button class="btn btn--primary btn--big" type="submit">Открыть доступ 🔓</button></div>'
 + '</form>'
-+ '<div class="net-row in" style="--i:1;margin-top:1rem"><button class="btn btn--ghost btn--sm" type="button" data-action="invite-open">🎟 Активировать приглашение</button><button class="btn btn--ghost btn--sm" type="button" data-action="request-open">📨 Запросить доступ</button><button class="btn btn--ghost btn--sm" type="button" data-action="request-check">🔎 Проверить заявку</button></div>'
++ '<div class="in" style="--i:1;margin-top:1.2rem;display:flex;flex-direction:column;gap:10px">'
++ '<button class="btn btn--ghost btn--big btn--block" type="button" data-action="invite-open">🎟 Активировать приглашение</button>'
++ '<button class="btn btn--ghost btn--big btn--block" type="button" data-action="request-check">🔎 Проверить заявку</button>'
++ '<button class="btn btn--primary btn--big btn--block" type="button" data-action="request-open">📨 Запросить доступ</button></div>'
 + '<p class="hint in" style="--i:2;text-align:center;margin-top:.6rem">Игрокам пароль не нужен — они входят по PIN или QR-коду с экрана ведущего.</p></div>';
 }
 function tplSetup(){
@@ -4040,6 +4049,7 @@ else if (a === 'set-teamscoring') { setup.teamScoring = btn.dataset.s; render(tr
 else if (a === 'admin-logout') { uiScreen = 'landing'; Music.stop(); render(true); toast('Вы вышли из панели администратора', 'info'); }
 else if (a === 'admin-logout-full') { lockHost(); toast('Сессия завершена: пароль и токен удалены с устройства', 'info'); }
 else if (a === 'demo-game') createDemoRoom();
+else if (a === 'demo-pick') { const p = demoPool.find(x => x.id === id) || findPack(id); closeModal(false); if (!p) { toast('Набор не найден', 'err'); return; } startRoomFromPack(p, { demo: true }); }
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
