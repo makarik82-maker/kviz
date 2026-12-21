@@ -118,8 +118,8 @@ button{font:inherit;color:inherit}
 .btn--big{padding:1rem 2rem;font-size:1.05rem;border-radius:16px}
 .btn--sm{padding:.45rem .8rem;font-size:.84rem;border-radius:10px}
 .btn--block{width:100%}
-.btn--demo{background:linear-gradient(135deg,#15803D,#166534);border-color:rgba(255,255,255,.25);box-shadow:0 10px 30px rgba(21,128,61,.35);color:#fff}
-.btn--demo:hover{box-shadow:0 14px 42px rgba(21,128,61,.5);filter:brightness(1.1)}
+.btn--demo{background:linear-gradient(135deg,#116B31,#0F4423);border-color:rgba(255,255,255,.22);box-shadow:0 10px 30px rgba(15,68,35,.42);color:#fff}
+.btn--demo:hover{box-shadow:0 14px 42px rgba(17,107,49,.5);filter:brightness(1.14)}
 .btn--demo:active{transform:scale(.97)}
 .card{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.03));border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.18);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .hint{color:var(--muted);font-size:.86rem;line-height:1.5}
@@ -1722,14 +1722,14 @@ let role='none', room=null, me=null, uiScreen='landing';
 function isDemoSession(){ const m = window.KvizAuth && KvizAuth.me(); return !!m && m.login === 'demo'; }
 let hostUnlocked = KvizAuth.isHost() && !isDemoSession();
 let hostIntent = 'host';
-const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12, mode:'solo', teamSize:4, teamsMax:8, teamScoring:'sum'};
+const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:8, autoBoard:12, mode:'solo', teamSize:4, teamsMax:8, teamScoring:'sum'};
 const joinState = {emoji:pick(EMO)};
 const lib = {search:'', sort:'name', section:'all', source:'all'};
 const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q', dirty:false, undo:[], focusAns:-1};
 let joinedOnce=false, endedFlag=false, endInfo={}, connLost=false, wasBad=false, joiningBusy=false;
 let localAnswer=null, lastQKey='', poppedQk='', lastTickSec=null, cdLast=null;
 let hostSecret = [];
-let demoPool = [];
+let demoPool = [], demoActive = false;
 let pendingJoin = null, boardView = 'teams';
 const SHOW_BGM = false;
 const MAX_HUMANS = 24;
@@ -2282,13 +2282,15 @@ if (btn) { btn.disabled = false; btn.textContent = 'Открыть доступ 
 }
 }
 function lockHost(){
+const wasDemo = demoActive;
+demoActive = false; demoPool = [];
 hostUnlocked = false;
 store.sdel(K_HOK); KvizAuth.logout();
 subscribeServerPacks();
 uiScreen = 'landing';
 Music.stop();
 render(true);
-toast('Раздел ведущего заблокирован', 'info');
+toast(wasDemo ? 'Демо-режим завершён' : 'Раздел ведущего заблокирован', 'info');
 }
 function forceChangePass(){
 return new Promise(res => {
@@ -2319,7 +2321,8 @@ return p;
 async function startRoomFromPack(src, opts){
 opts = opts || {};
 let qs = src.questions.map(cleanQuestion);
-if (!opts.demo) { if (setup.shuffle) shuffleArr(qs); if (setup.limit > 0) qs = qs.slice(0, setup.limit); }
+if (setup.shuffle) shuffleArr(qs);
+if (setup.limit > 0) qs = qs.slice(0, setup.limit);
 if (src.final) qs.push(cleanQuestion(src.final));
 toast('Создаём комнату…', 'info');
 if (netMode === 'firebase') { for (const q of qs) for (const r of [q.image, q.answerImage, q.audio]) if (r && r.id) await Media.ensure(r.id); }
@@ -2331,8 +2334,8 @@ catch(e){ toast('Не удалось защитить ответы на серв
 qs = qs.map(q => { const c = Object.assign({}, q); delete c.correct; delete c.fact; return c; });
 }
 room = {pin, packId:src.id, pack:{name:src.name, emoji:src.emoji, questions:qs, hasFinal:!!src.final}, timePerQ:setup.time, qDur:setup.time*1000,
-phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:opts.demo ? true : setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, demo:!!opts.demo, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
-room.mode = opts.demo ? 'solo' : setup.mode; room.teamSize = setup.teamSize; room.teamsMax = setup.teamsMax; room.teams = {}; room.teamScoring = setup.teamScoring; room.scoredCount = 0;
+phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, demo:!!opts.demo, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
+room.mode = setup.mode;; room.teamSize = setup.teamSize; room.teamsMax = setup.teamsMax; room.teams = {}; room.teamScoring = setup.teamScoring; room.scoredCount = 0;
 hostSecret = secretQs.map(x => Number(x.correct) || 0);
 room.factCount = secretQs.filter(x => String(x.fact || '').trim()).length;
 role = 'host'; me = null;
@@ -2351,17 +2354,18 @@ toast('Комната не записана на сервер: игроки с �
 attachHost();
 }
 save();
-addBots(opts.demo ? 2 : setup.bots, true);
+addBots(setup.bots, true);
 render(true);
 toast('Комната создана! PIN: ' + pin, 'ok');
 }
 async function createRoom(){
 if (!hostUnlocked) { gotoHostSetup(); return; }
-const src = findPack(setup.packId);
+const pool = demoActive ? demoPool : allPacks();
+const src = pool.find(p => p.id === setup.packId);
 if (!src || !src.questions.length) { toast('Сначала выберите набор вопросов', 'err'); uiScreen = 'pickPack'; render(true); return; }
 const errs = packErrors(src);
-if (errs.length) { toast('Вопрос ' + (errs[0].i+1) + ': ' + errs[0].msg + '. Откройте редактор', 'err', {label:'Открыть', cb:() => openEditor(src.id, errs[0].i)}); return; }
-await startRoomFromPack(src, {});
+if (errs.length) { toast('Вопрос ' + (errs[0].i+1) + ': ' + errs[0].msg, 'err', demoActive ? null : {label:'Открыть', cb:() => openEditor(src.id, errs[0].i)}); return; }
+await startRoomFromPack(src, { demo: demoActive });
 }
 async function createDemoRoom(){
 if (netMode !== 'firebase') { toast('Демо-игра требует связи с сервером', 'err'); return; }
@@ -2381,8 +2385,13 @@ if (srv.length) packs = srv;
 }
 demoPool = shuffleArr(packs).slice(0, 5);
 if (!demoPool.length) { toast('Нет наборов для демо-игры', 'err'); return; }
-const cards = demoPool.map(p => '<button class="btn btn--ghost btn--block" style="margin-bottom:8px;text-align:left" type="button" data-action="demo-pick" data-id="' + esc(p.id) + '">' + esc(p.emoji) + ' ' + esc(p.name) + ' · ' + packTotal(p) + ' вопр.</button>').join('');
-openModal({ title:'🎲 Демо-игра: выберите набор', wide:true, html:'<p class="hint" style="margin-bottom:.8rem">До 5 игроков. При каждом запуске демо — новые 5 случайных наборов.</p>' + cards, ok:'Закрыть', cancel:'Закрыть', cb:endDemoSession, cancelCb:endDemoSession });
+demoActive = true;
+hostUnlocked = true;
+lib.section = 'all'; lib.search = '';
+setup.packId = demoPool[0].id;
+setup.bots = Math.min(setup.bots, 4);
+uiScreen = 'setup'; Music.stop(); render(true);
+toast('Демо-режим: 5 случайных наборов, до 5 участников', 'ok');
 }
 function addBots(n, silent){
 const cap = (room && room.demo) ? 5 : 24;
@@ -2518,7 +2527,7 @@ const pin = room.pin;
 if (netMode === 'firebase') { detachHost(); fbDb.ref(FB_ROOT + '/' + pin).remove().catch(() => {}); }
 else busSend({t:'closed', pin});
 store.del(K_ROOM); store.sdel(S_HOST);
-if (isDemoSession()) { KvizAuth.logout(); hostUnlocked = false; store.sdel(K_HOK); subscribeServerPacks(); }
+if (isDemoSession() || demoActive) { demoActive = false; demoPool = []; KvizAuth.logout(); hostUnlocked = false; store.sdel(K_HOK); subscribeServerPacks(); }
 role = 'none'; room = null; uiScreen = 'landing';
 render(true);
 toast('Комната закрыта', 'info');
@@ -3174,11 +3183,10 @@ render(true);
 }
 function openAdminPanel(){ uiScreen = 'adminPanel'; adminLoad(); }
 function endDemoSession(){
-if (!isDemoSession()) return;
-KvizAuth.logout();
-hostUnlocked = false;
-store.sdel(K_HOK);
-subscribeServerPacks();
+demoActive = false; demoPool = [];
+if (isDemoSession()) { KvizAuth.logout(); hostUnlocked = false; store.sdel(K_HOK); subscribeServerPacks(); }
+if (role === 'none') uiScreen = 'landing';
+Music.stop();
 render(true);
 }
 function tplLanding(){
@@ -3223,36 +3231,48 @@ return '<div class="screen screen--narrow" style="max-width:470px">'
 + '<p class="hint in" style="--i:2;text-align:center;margin-top:.6rem">Игрокам пароль не нужен — они входят по PIN или QR-коду с экрана ведущего.</p></div>';
 }
 function tplSetup(){
+const demo = demoActive;
+const pool = demo ? demoPool : allPacks();
 const timeBtns = [15,20,30,45].map(t => segBtnHTML(t, t + ' с', t === setup.time, 'set-time', 't')).join('');
 const limitBtns = [5,10,15,0].map(n => segBtnHTML(n, n === 0 ? 'Все' : String(n), n === setup.limit, 'set-limit', 'l')).join('');
-const cur = findPack(setup.packId);
+const cur = pool.find(p => p.id === setup.packId) || findPack(setup.packId);
 const finHint = cur && cur.final ? '<p class="hint" style="margin-top:.5rem">🏁 В этом наборе есть финальный вопрос — он всегда задаётся последним и не входит в лимит.</p>' : '';
 const factHint = cur ? '<p class="hint" style="margin-top:.35rem">💡 Фактов-пояснений в наборе: ' + packFactCount(cur) + ' из ' + packTotal(cur) + ' — они показываются после правильного ответа.</p>' : '';
-return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--i:0">Новая игра 🎤</h2>'
+const demoHint = demo ? '<p class="hint" style="margin-top:.5rem">🎲 Демо-режим: доступны 5 случайных наборов, в комнате не больше 5 участников.</p>' : '';
+const packBlock = cur
+? '<div class="card" style="padding:1rem;display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:2rem">' + esc(cur.emoji) + '</span><div style="flex:1;min-width:170px"><div style="font-weight:800">' + esc(cur.name) + '</div><div class="pcard-meta"><span>' + packTotal(cur) + ' вопросов</span><span>' + esc(sectionName(cur.section || 'mix')) + '</span><span>💡 ' + packFactCount(cur) + '/' + packTotal(cur) + '</span></div></div><button class="btn btn--primary btn--sm" type="button" data-action="open-pick">Сменить →</button></div>'
+: '<div class="card" style="padding:1.4rem;text-align:center"><div style="font-size:2.2rem;margin-bottom:.4rem">📚</div><p class="hint" style="margin-bottom:.9rem">Набор не выбран — выберите, из чего составлять игру</p><button class="btn btn--primary" type="button" data-action="open-pick">Выбрать вопросы →</button></div>';
+const teamBlock = '<div class="field"><span class="field-label">Режим игры</span><div class="seg">' + segBtnHTML('solo','👤 Одиночный', setup.mode==='solo', 'set-mode', 'm') + segBtnHTML('teams','👥 Командный', setup.mode==='teams', 'set-mode', 'm') + '</div>'
++ (setup.mode==='teams' ? '<div class="field-row" style="margin-top:.7rem"><div class="field" style="margin-bottom:0"><label class="field-label" for="teamSizeInput">Человек в команде</label><div class="range-row"><button class="icon-mini" type="button" data-action="team-size-step" data-d="-1" aria-label="Меньше">−</button><input class="input" id="teamSizeInput" type="number" min="1" max="12" value="' + setup.teamSize + '" style="text-align:center;flex:1"><button class="icon-mini" type="button" data-action="team-size-step" data-d="1" aria-label="Больше">＋</button></div></div><div class="field" style="margin-bottom:0"><label class="field-label" for="teamMaxInput">Максимум команд</label><div class="range-row"><button class="icon-mini" type="button" data-action="team-max-step" data-d="-1" aria-label="Меньше">−</button><input class="input" id="teamMaxInput" type="number" min="2" max="24" value="' + setup.teamsMax + '" style="text-align:center;flex:1"><button class="icon-mini" type="button" data-action="team-max-step" data-d="1" aria-label="Больше">＋</button></div></div></div>'
++ '<div class="hint" style="margin:.55rem 0 .4rem">Подсчёт очков команды:</div><div class="seg">' + segBtnHTML('sum','Σ Сумма баллов', setup.teamScoring==='sum', 'set-teamscoring', 's') + segBtnHTML('avg','⌀ Среднее за вопрос', setup.teamScoring==='avg', 'set-teamscoring', 's') + '</div><p class="hint" style="margin-top:.4rem">Σ — сумма очков всех участников. ⌀ — сумма средних очков каждого участника за вопрос: выравнивает команды разного размера.</p>' : '') + '</div>';
+const meNow = (window.KvizAuth && KvizAuth.me()) || null;
+const accessRow = '<div class="net-row in" style="--i:9;margin-top:1.2rem">'
++ (demo ? '<span class="chip chip--ok">🎲 Демо-режим · до 5 участников</span>' : '<span class="chip chip--ok">🔓 Доступ ведущего открыт</span>')
++ '<button class="chip chip--pin" type="button" data-action="lock-host">' + (demo ? '🚪 Выйти из демо' : '🔒 Заблокировать') + '</button>'
++ (!demo && meNow && meNow.role === 'owner' ? '<button class="chip chip--pin" type="button" data-action="open-admin">🛡 Панель администратора</button>' : '')
++ '</div>';
+return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--i:0">' + (demo ? 'Демо-игра 🎲' : 'Новая игра 🎤') + '</h2>'
 + '<p class="screen-sub in" style="--i:0">Выберите набор вопросов и правила</p>'
-+ '<div class="net-row in" style="--i:0;margin-top:.8rem"><span class="chip chip--ok">🔓 Доступ ведущего открыт</span><button class="chip chip--pin" type="button" data-action="lock-host">🔒 Заблокировать</button>' + (window.KvizAuth && KvizAuth.me() && KvizAuth.me().role === 'owner' ? '<button class="chip chip--pin" type="button" data-action="open-admin">🛡 Панель администратора</button>' : '') + '</div>' + '<form id="setupForm" class="card setup-card in" style="--i:1" autocomplete="off">'
-+ '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:.6rem"><span class="field-label" style="margin:0">Набор вопросов</span><button class="btn btn--ghost btn--sm" type="button" data-action="go-packs">✎ Редактор наборов</button></div>'
-+ (cur ? '<div class="card" style="padding:1rem;display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:2rem">' + esc(cur.emoji) + '</span><div style="flex:1;min-width:170px"><div style="font-weight:800">' + esc(cur.name) + '</div><div class="pcard-meta"><span>' + packTotal(cur) + ' вопросов</span><span>' + esc(sectionName(cur.section || 'mix')) + '</span><span>💡 ' + packFactCount(cur) + '/' + packTotal(cur) + '</span></div></div><button class="btn btn--primary btn--sm" type="button" data-action="open-pick">Сменить →</button></div>'
-: '<div class="card" style="padding:1.4rem;text-align:center"><div style="font-size:2.2rem;margin-bottom:.4rem">📚</div><p class="hint" style="margin-bottom:.9rem">Набор не выбран — выберите, из чего составлять игру</p><button class="btn btn--primary" type="button" data-action="open-pick">Выбрать вопросы →</button></div>')
-+ finHint + factHint + '</div>'
++ '<form id="setupForm" class="card setup-card in" style="--i:1;margin-top:1rem" autocomplete="off">'
++ '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:.6rem"><span class="field-label" style="margin:0">Набор вопросов</span>' + (demo ? '' : '<button class="btn btn--ghost btn--sm" type="button" data-action="go-packs">✎ Редактор наборов</button>') + '</div>'
++ packBlock + finHint + factHint + demoHint + '</div>'
 + '<div class="field"><span class="field-label">Время на вопрос по умолчанию</span><div class="seg">' + timeBtns + '</div></div>'
 + '<div class="field"><span class="field-label">Вопросов в раунде</span><div class="seg">' + limitBtns + '</div></div>'
 + '<div class="field"><label class="switch-row"><input type="checkbox" id="shuffleChk" ' + (setup.shuffle ? 'checked' : '') + '><span class="switch"></span><span>Перемешивать вопросы</span></label></div>'
 + '<div class="field"><label class="switch-row"><input type="checkbox" id="autoChk" ' + (setup.auto ? 'checked' : '') + '><span class="switch"></span><span>🤖 Авторежим: вопросы переключаются сами</span></label>'
 + '<div class="hint" style="margin:.55rem 0 .4rem">Пауза на экране ответа (чтение факта):</div><div class="seg">' + [8,12,20].map(t => segBtnHTML(t, t + ' с', t === setup.autoReveal, 'set-autoreveal', 't')).join('') + '</div>'
 + '<div class="hint" style="margin:.55rem 0 .4rem">Пауза на таблице лидеров:</div><div class="seg">' + [5,8,12].map(t => segBtnHTML(t, t + ' с', t === setup.autoBoard, 'set-autoboard', 't')).join('') + '</div></div>'
-+ '<div class="field"><span class="field-label">Режим игры</span><div class="seg">' + segBtnHTML('solo','👤 Одиночный', setup.mode==='solo', 'set-mode', 'm') + segBtnHTML('teams','👥 Командный', setup.mode==='teams', 'set-mode', 'm') + '</div>'
-+ (setup.mode==='teams' ? '<div class="field-row" style="margin-top:.7rem"><div class="field" style="margin-bottom:0"><label class="field-label" for="teamSizeInput">Человек в команде</label><div class="range-row"><button class="icon-mini" type="button" data-action="team-size-step" data-d="-1" aria-label="Меньше">−</button><input class="input" id="teamSizeInput" type="number" min="1" max="12" value="' + setup.teamSize + '" style="text-align:center;flex:1"><button class="icon-mini" type="button" data-action="team-size-step" data-d="1" aria-label="Больше">＋</button></div></div><div class="field" style="margin-bottom:0"><label class="field-label" for="teamMaxInput">Максимум команд</label><div class="range-row"><button class="icon-mini" type="button" data-action="team-max-step" data-d="-1" aria-label="Меньше">−</button><input class="input" id="teamMaxInput" type="number" min="2" max="24" value="' + setup.teamsMax + '" style="text-align:center;flex:1"><button class="icon-mini" type="button" data-action="team-max-step" data-d="1" aria-label="Больше">＋</button></div></div></div>'
-+ '<div class="hint" style="margin:.55rem 0 .4rem">Подсчёт очков команды:</div><div class="seg">' + segBtnHTML('sum','Σ Сумма баллов', setup.teamScoring==='sum', 'set-teamscoring', 's') + segBtnHTML('avg','⌀ Среднее за вопрос', setup.teamScoring==='avg', 'set-teamscoring', 's') + '</div><p class="hint" style="margin-top:.4rem">Σ — сумма очков всех участников. ⌀ — сумма средних очков каждого участника за вопрос: выравнивает команды разного размера.</p>' : '') + '</div>'
-+ '<div class="field"><span class="field-label">🤖 Боты-игроки</span><div class="range-row"><input type="range" id="botsRange" min="0" max="8" step="1" value="' + setup.bots + '" aria-label="Количество ботов"><span class="range-val" id="botsVal">' + setup.bots + '</span></div><p class="hint" style="margin-top:.5rem">Боты отвечают сами — удобно проверить набор перед игрой.</p></div>'
++ teamBlock
++ '<div class="field"><span class="field-label">🤖 Боты-игроки</span><div class="range-row"><input type="range" id="botsRange" min="0" max="' + (demo ? 4 : 8) + '" step="1" value="' + setup.bots + '" aria-label="Количество ботов"><span class="range-val" id="botsVal">' + setup.bots + '</span></div><p class="hint" style="margin-top:.5rem">Боты отвечают сами — удобно проверить набор перед игрой.' + (demo ? ' В демо всего не больше 5 участников.' : '') + '</p></div>'
 + '<div class="net-row" style="justify-content:flex-start;margin-top:0">' + netStatusHTML() + '</div>'
 + '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button><button class="btn btn--primary btn--big" type="submit">Создать комнату 🎤</button></div>'
-+ '</form></div>';
++ '</form>' + accessRow + '</div>';
 }
 function pickCardsHTML(){
 const s = lib.search.trim().toLowerCase();
-let list = allPacks().filter(p => !s || p.name.toLowerCase().includes(s));
-if (lib.section !== 'all') list = list.filter(p => (p.section || 'mix') === lib.section);
+const src = demoActive ? demoPool : allPacks();
+let list = src.filter(p => !s || p.name.toLowerCase().includes(s));
+if (!demoActive && lib.section !== 'all') list = list.filter(p => (p.section || 'mix') === lib.section);
 list = list.slice().sort((a,b) => a.name.localeCompare(b.name, 'ru'));
 if (!list.length) return '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">🔍</div>Ничего не найдено</div>';
 return list.map(p => {
@@ -3263,15 +3283,15 @@ return '<button class="pack-card" type="button" data-action="pick-pack" data-id=
 }).join('');
 }
 function tplPickPack(){
-const chips = '<button class="chip chip--pin' + (lib.section === 'all' ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="all">Все разделы</button>' + serverSections.map(sec => '<button class="chip chip--pin' + (lib.section === sec.id ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="' + esc(sec.id) + '">' + sec.emoji + ' ' + esc(sec.name) + '</button>').join('');
+const chips = demoActive ? '' : '<div class="set-chips in" style="--i:1"><button class="chip chip--pin' + (lib.section === 'all' ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="all">Все разделы</button>' + serverSections.map(sec => '<button class="chip chip--pin' + (lib.section === sec.id ? ' chip--ok' : '') + '" type="button" data-action="set-section" data-s="' + esc(sec.id) + '">' + sec.emoji + ' ' + esc(sec.name) + '</button>').join('') + '</div>';
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Выбор вопросов 📚</h2>'
-+ '<p class="screen-sub in" style="--i:0">Нажмите на набор — он выберется, и вы вернётесь к настройкам игры</p>'
++ '<p class="screen-sub in" style="--i:0">' + (demoActive ? 'Демо-режим: 5 случайных наборов. Нажмите на набор — вернётесь к настройкам' : 'Нажмите на набор — он выберется, и вы вернётесь к настройкам игры') + '</p>'
 + '<div class="toolbar in" style="--i:1"><input class="input" id="pickSearch" placeholder="🔍 Поиск набора…" value="' + esc(lib.search) + '">'
-+ '<button class="btn btn--ghost btn--sm" type="button" data-action="pick-file">📂 Импорт JSON</button>'
++ (demoActive ? '' : '<button class="btn btn--ghost btn--sm" type="button" data-action="pick-file">📂 Импорт JSON</button>')
 + '<button class="btn btn--ghost btn--sm" type="button" data-action="pick-back">← Назад</button></div>'
-+ '<div class="set-chips in" style="--i:1">' + chips + '</div>'
++ chips
 + '<div class="packs" id="pickGrid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr))">' + pickCardsHTML() + '</div>'
-+ '<div class="dropzone" id="dropzone" data-action="pick-file" role="button" tabindex="0" style="margin-top:14px"><div class="dz-icon">📂</div><div><b>Перетащите файл или нажмите для выбора</b><br><span class="hint">Поля text, answers, correct, fact, image, answerImage, audio, final</span></div></div></div>';
++ (demoActive ? '' : '<div class="dropzone" id="dropzone" data-action="pick-file" role="button" tabindex="0" style="margin-top:14px"><div class="dz-icon">📂</div><div><b>Перетащите файл или нажмите для выбора</b><br><span class="hint">Поля text, answers, correct, fact, image, answerImage, audio, final</span></div></div>') + '</div>';
 }
 function leavePicker(){
 if (navStack.length) navStack.pop();
@@ -3970,7 +3990,7 @@ else if (a === 'lock-host') lockHost();
 else if (a === 'go-player') { uiScreen = 'join'; render(true); }
 else if (a === 'go-packs') { if (uiScreen === 'editor') saveEditor(true); uiScreen = 'packs'; Music.stop(); render(true); maybeGuestForLibrary(); }
 else if (a === 'back-packs') { saveEditor(true); uiScreen = 'packs'; Music.stop(); render(true); }
-else if (a === 'back-home') { if (uiScreen === 'editor') saveEditor(true); uiScreen = 'landing'; Music.stop(); render(true); }
+else if (a === 'back-home') { if (uiScreen === 'editor') saveEditor(true); if (demoActive) { endDemoSession(); return; } uiScreen = 'landing'; Music.stop(); render(true); }
 else if (a === 'set-time') { setup.time = Number(btn.dataset.t); btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn)); }
 else if (a === 'set-limit') { setup.limit = Number(btn.dataset.l); btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn)); }
 else if (a === 'set-autoreveal') { setup.autoReveal = Number(btn.dataset.t); btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b === btn)); }
