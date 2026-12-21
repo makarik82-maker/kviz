@@ -489,6 +489,27 @@ button.opt:active{transform:scale(.97)}
 .load-shapes span:nth-child(2){color:var(--blue);animation-delay:.12s}
 .load-shapes span:nth-child(3){color:var(--gold);animation-delay:.24s}.load-shapes span:nth-child(4){color:var(--ice);animation-delay:.36s}
 .load-text{color:var(--muted);font-size:.95rem}
+.steps-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:1.4rem 0 .4rem}
+.step-card{position:relative;display:flex;flex-direction:column;align-items:center;gap:.5rem;text-align:center;padding:1.1rem .9rem;border-radius:18px;background:var(--surface);border:1px solid var(--line)}
+.step-card .sc-num{position:absolute;top:10px;left:10px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-family:var(--disp);font-weight:700;font-size:.8rem;color:#fff;background:linear-gradient(135deg,var(--blue),var(--navy))}
+.step-card .sc-ico{font-size:2.2rem}
+.step-card .sc-txt{font-weight:700;font-size:.92rem;line-height:1.35}
+.step-card:not(:last-child)::after{content:'›';position:absolute;right:-13px;top:50%;transform:translateY(-50%);font-size:1.6rem;color:var(--ice);z-index:2}
+.role-card--host{background:linear-gradient(135deg,var(--red),var(--red2));border-color:rgba(255,255,255,.28)}
+.role-card--player{background:linear-gradient(135deg,var(--blue),#17457E);border-color:rgba(255,255,255,.28)}
+.role-card--host .rc-text,.role-card--player .rc-text{color:rgba(255,255,255,.88)}
+.role-card--host .rc-title,.role-card--player .rc-title{color:#fff}
+.lib-banner{display:flex;align-items:center;justify-content:center;gap:.8rem;width:100%;padding:1.1rem 1.2rem;border-radius:18px;border:1px solid rgba(255,255,255,.35);background:linear-gradient(135deg,var(--gold),#D9A62E);color:#241A02;font-family:var(--disp);font-weight:700;font-size:1.05rem;cursor:pointer;transition:.2s;margin:.4rem 0 .8rem}
+.lib-banner:hover{transform:translateY(-2px);filter:brightness(1.06)}
+.create-banner{display:flex;align-items:center;justify-content:center;gap:.6rem;width:100%;padding:.8rem 1rem;border-radius:14px;border:1px dashed var(--line);background:var(--surface);color:var(--muted);font-weight:700;cursor:pointer;transition:.2s;margin-bottom:1rem}
+.create-banner:hover{color:var(--text);border-color:var(--gold)}
+.team-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:1rem 0}
+.team-card{padding:1rem;border-radius:16px;border:1px solid var(--line);background:var(--surface);cursor:pointer;text-align:center;transition:.2s}
+.team-card:hover{border-color:var(--ice);transform:translateY(-2px)}
+.team-card.full{opacity:.45;cursor:not-allowed}
+.team-emoji{font-size:2rem}
+.team-name{font-weight:800;margin:.3rem 0}
+@media (max-width:860px){.steps-strip{grid-template-columns:1fr}.step-card:not(:last-child)::after{content:'⌄';right:auto;left:50%;top:auto;bottom:-16px;transform:translateX(-50%)}}
 @media (max-width:1000px){
 .editor-grid{grid-template-columns:1fr}
 .qlist-wrap{position:static}
@@ -1154,7 +1175,7 @@ else if (n === 'tick') this.tone(980, {d:.05, g:.06});
 else if (n === 'count') this.tone(640, {d:.1, type:'triangle', g:.12});
 else if (n === 'go') { this.tone(523, {d:.16, type:'triangle', g:.12}); this.tone(784, {d:.22, type:'triangle', g:.12, at:.05}); }
 else if (n === 'correct') [523,659,784,1047].forEach((f,i) => this.tone(f, {d:.16, type:'triangle', g:.11, at:i*.07}));
-else if (n === 'wrong') this.tone(170, {d:.28, type:'sawtooth', g:.07, slide:110});
+else if (n === 'wrong') { this.tone(392, {d:.12, type:'triangle', g:.09}); this.tone(262, {d:.16, type:'triangle', g:.09, at:.13}); }
 else if (n === 'ding') { this.tone(880, {d:.14, type:'triangle', g:.09}); this.tone(1320, {d:.18, at:.06, g:.07}); }
 else if (n === 'whoosh') this.tone(300, {d:.3, type:'sine', g:.06, slide:1200});
 else if (n === 'unlock') [392,523,659,880].forEach((f,i) => this.tone(f, {d:.18, type:'triangle', g:.1, at:i*.06}));
@@ -1682,13 +1703,16 @@ store.set(K_SEED, '1');
 /* ==================== СОСТОЯНИЕ ==================== */
 let role='none', room=null, me=null, uiScreen='landing';
 let hostUnlocked = KvizAuth.isHost();
-const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12};
+const setup = {packId:'', time:20, bots:3, limit:0, shuffle:true, auto:true, autoReveal:12, autoBoard:12, mode:'solo', teamSize:4, teamsMax:8};
 const joinState = {emoji:pick(EMO)};
 const lib = {search:'', sort:'name', section:'all', source:'all'};
 const editor = {pack:null, qi:0, sel:new Set(), search:'', filter:'all', prev:'q', dirty:false, undo:[], focusAns:-1};
 let joinedOnce=false, endedFlag=false, endInfo={}, connLost=false, wasBad=false, joiningBusy=false;
 let localAnswer=null, lastQKey='', poppedQk='', lastTickSec=null, cdLast=null;
 let hostSecret = [];
+let pendingJoin = null, boardView = 'teams';
+const SHOW_BGM = false;
+const MAX_HUMANS = 24;
 let earlyRevealAt=0, botTimers=[], joinT=null, modalCb=null, modalCancelCb=null, saveT=null, pendingMedia=null, dragQi=null;
 let lastHB=0, lastPrune=0, lastDyn=0, lastPopSnd=0;
 let navStack = [], lastNavKey = null, lastNavRoleNone = false, navSuppress = false, navExpectBack = false;
@@ -1710,6 +1734,32 @@ const qDur = () => room.qDur || room.timePerQ * 1000;
 const playersArr = () => Object.keys(room.players).map(k => room.players[k]);
 const sortedPlayers = () => playersArr().sort((a,b) => b.score - a.score || String(a.name).localeCompare(String(b.name), 'ru'));
 const myPlace = () => sortedPlayers().findIndex(p => p.id === me.id) + 1;
+const teamArr = () => room && room.teams ? Object.keys(room.teams).map(k => room.teams[k]) : [];
+const sortedTeams = () => teamArr().sort((a,b) => (b.score||0)-(a.score||0) || String(a.name).localeCompare(String(b.name),'ru'));
+function ensureTeam(name, emoji){
+room.teams = room.teams || {};
+const id = 't' + uid();
+room.teams[id] = {id, name:String(name||'Команда').slice(0,20), emoji:emoji||'🚩', score:0, memberIds:[]};
+return id;
+}
+function joinTeam(pid, teamId, newTeam){
+room.teams = room.teams || {};
+let tid = teamId;
+if (newTeam){
+if (teamArr().length >= (room.teamsMax||8)) tid = null;
+else tid = ensureTeam(newTeam.name, newTeam.emoji);
+}
+if (!tid || !room.teams[tid]){
+const free = teamArr().find(t => (t.memberIds||[]).length < (room.teamSize||4));
+tid = free ? free.id : (teamArr().length < (room.teamsMax||8) ? ensureTeam('Команда ' + (teamArr().length+1), '🚩') : null);
+}
+if (!tid) return null;
+const t = room.teams[tid];
+t.memberIds = t.memberIds || [];
+if (t.memberIds.indexOf(pid) < 0 && t.memberIds.length < (room.teamSize||4)) t.memberIds.push(pid);
+return tid;
+}
+function leaveTeam(pid){ teamArr().forEach(t => { t.memberIds = (t.memberIds||[]).filter(x => x !== pid); }); }
 function loadRoom(){ try { const r = JSON.parse(store.get(K_ROOM)); return r && r.pin ? sanitizeRoom(r) : null; } catch(e){ return null; } }
 function save(){
 room.rev = (room.rev || 0) + 1;
@@ -2012,6 +2062,7 @@ o2.start(when); o2.stop(when + dur + .05);
 stopInterval(){ if (this.timer != null) { clearInterval(this.timer); this.timer = null; } },
 stopTimer(){ this.stopInterval(); },
 shouldPlay(){
+if (!SHOW_BGM) return false;
 const inPlayerMode = (role === 'player' || uiScreen === 'join');
 if (!inPlayerMode || endedFlag || connLost) return false;
 if (this.track === '-1' || !this.tracks.some(t => t.id === this.track)) return false;
@@ -2261,6 +2312,7 @@ qs = qs.map(q => { const c = Object.assign({}, q); delete c.correct; delete c.fa
 room = {pin, packId:src.id, pack:{name:src.name, emoji:src.emoji, questions:qs, hasFinal:!!src.final}, timePerQ:setup.time, qDur:setup.time*1000,
 phase:'lobby', qIndex:0, round:1, players:{}, kicked:[], rev:0, auto:setup.auto, autoReveal:setup.autoReveal, autoBoard:setup.autoBoard, createdAt:serverNow(), heartbeat:serverNow(), closed:false};
 hostSecret = secretQs.map(x => Number(x.correct) || 0);
+room.mode = setup.mode; room.teamSize = setup.teamSize; room.teamsMax = setup.teamsMax; room.teams = {};
 role = 'host'; me = null;
 room.factCount = secretQs.filter(x => String(x.fact || '').trim()).length;
 store.sset(S_HOST, pin);
@@ -2291,7 +2343,8 @@ for (let i = 0; i < n && playersArr().length < 24; i++) {
 const name = BOT_NAMES.find(x => !used[x]) || ('Бот-' + randInt(10,99));
 used[name] = 1;
 const id = 'bot-' + uid();
-room.players[id] = {id, name, emoji:pick(BOT_EMO), bot:true, skill:rand(.5,.9), score:0, streak:0, answer:null, lastDelta:0, lastCorrect:null, lastSeen:serverNow()};
+room.players[id] = {id, name, emoji:pick(BOT_EMO), bot:true, skill:rand(.5,.9), score:0, streak:0, answer:null, lastDelta:0, lastCorrect:null, lastSeen:serverNow(), teamId:null};
+if (room.mode === 'teams') { const ts = teamArr(); const t = ts.length ? ts[i % ts.length] : null; room.players[id].teamId = t ? t.id : ensureTeam('Боты ' + (ts.length+1), '🤖'); if (t) (t.memberIds = t.memberIds||[]).push(id); else (room.teams[room.players[id].teamId].memberIds||[]).push(id); }
 }
 save(); render();
 if (!silent) AudioFX.play('pop');
@@ -2300,6 +2353,7 @@ function removePlayer(id){
 if (!room.players[id]) return;
 if (!room.players[id].bot && room.kicked.indexOf(id) < 0) room.kicked.push(id);
 delete room.players[id];
+leaveTeam(id);
 save(); render();
 }
 function startGame(){
@@ -2369,6 +2423,7 @@ const delta = okc ? 500 + Math.round(500 * rem / dur) + bonus : 0;
 p.score += delta;
 p.streak = okc ? p.streak + 1 : 0;
 p.lastCorrect = okc; p.lastDelta = delta;
+if (room.mode === 'teams' && p.teamId && room.teams && room.teams[p.teamId]) room.teams[p.teamId].score = (room.teams[p.teamId].score||0) + delta;
 } else { p.streak = 0; p.lastCorrect = null; p.lastDelta = 0; }
 });
 room.phase = 'reveal'; earlyRevealAt = 0;
@@ -2429,8 +2484,10 @@ if (a.type === 'join' || a.type === 'ping') {
 let p = room.players[a.pid];
 const cleanName = (String(a.name || '').trim() || 'Игрок').slice(0, 16);
 if (!p) {
+if (playersArr().filter(x => !x.bot).length >= MAX_HUMANS) return;
 p = {id:a.pid, name:(cleanName.length >= 3 ? cleanName : 'Игрок'), emoji:EMO.indexOf(a.emoji) >= 0 ? a.emoji : '\u{1F3B2}', bot:false,
-score:0, streak:0, answer:null, lastDelta:0, lastCorrect:null, lastSeen:now};
+score:0, streak:0, answer:null, lastDelta:0, lastCorrect:null, lastSeen:now, teamId:null};
+if (room.mode === 'teams') p.teamId = joinTeam(a.pid, a.teamId, a.newTeam);
 room.players[a.pid] = p;
 save(); render();
 if (a.type === 'join') AudioFX.play('pop');
@@ -2439,7 +2496,7 @@ p.lastSeen = now;
 if (a.type === 'join') { p.name = cleanName.length >= 3 ? cleanName : p.name; if (EMO.indexOf(a.emoji) >= 0) p.emoji = a.emoji; save(); render(); }
 }
 } else if (a.type === 'answer') receiveAnswer(a.pid, a.choice);
-else if (a.type === 'leave' && room.players[a.pid]) { delete room.players[a.pid]; save(); render(); }
+else if (a.type === 'leave' && room.players[a.pid]) { leaveTeam(a.pid); delete room.players[a.pid]; save(); render(); }
 }
 function hostTick(now){
 if (!room) return;
@@ -2454,7 +2511,7 @@ else if (room.phase === 'leaderboard' && room.auto && room.boardUntil && now >= 
 if (room.phase === 'lobby' && now - lastPrune > 2000) {
 lastPrune = now;
 let ch = false;
-playersArr().forEach(p => { if (!p.bot && now - p.lastSeen > 30000) { delete room.players[p.id]; ch = true; } });
+playersArr().forEach(p => { if (!p.bot && now - p.lastSeen > 30000) { delete room.players[p.id]; ch = true; leaveTeam(p.id);} });
 if (ch) { save(); render(); }
 }
 }
@@ -2802,7 +2859,11 @@ syncFactStat();
 function updatePreview(){ const b = byId('previewBox'); if (b) { b.innerHTML = previewHTML(); hydrateMedia(b); } }
 /* ==================== HTML-ХЕЛПЕРЫ ==================== */
 function netStatusHTML(){
-return '<button class="chip chip--pin" type="button" data-action="diag">🩺 Диагностика</button>';
+const ok = netMode === 'firebase' && fbConnected;
+const secure = location.protocol === 'https:';
+return '<span class="chip ' + (ok ? 'chip--ok' : 'chip--warn') + '">' + (ok ? '🟢 Серверы онлайн' : '🟡 Нет связи') + '</span>'
++ '<span class="chip">📶 Пинг: ' + Math.max(0, Math.round(Math.abs(fbTimeOffset))) + ' мс</span>'
++ '<span class="chip ' + (secure ? 'chip--ok' : 'chip--warn') + '">' + (secure ? '🛡 Безопасное соединение' : '⚠ Не HTTPS') + '</span>';
 }
 function packRadioHTML(p){
 const m = packMediaCount(p);
@@ -2998,7 +3059,7 @@ body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button
 }
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Панель администратора 🛡</h2><p class="screen-sub in" style="--i:0">Вы вошли как ' + esc(me.name || '') + ' (' + esc(me.login || '') + ')</p>'
 + '<div class="net-row in" style="--i:0"><span class="chip ' + (KVIZ_OPEN ? 'chip--ok' : 'chip--warn') + '">Режим сайта: ' + (KVIZ_OPEN ? '🌍 открыт' : '🔒 закрыт') + '</span><button class="btn btn--ghost btn--sm" type="button" data-action="mode-toggle">' + (KVIZ_OPEN ? 'Закрыть для гостей' : 'Открыть для гостей') + '</button></div>'
-+ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'submod' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="submod">📨 Модерация</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
++ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'submod' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="submod">📨 Модерация</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="diag">🩺 Диагностика</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
 + body + '</div>';
 }
 function mountAdminPanel(){ Music.stop(); }
@@ -3017,33 +3078,22 @@ function openAdminPanel(){ uiScreen = 'adminPanel'; adminLoad(); }
 function tplLanding(){
 const total = allPacks().length;
 const qs = allPacks().reduce((s,p) => s + packTotal(p), 0);
-const facts = allPacks().reduce((s,p) => s + packFactCount(p), 0);
-const note = netMode === 'firebase'
-? 'Игроки заходят по PIN или сканируют QR-код с экрана ведущего — пароль им не нужен.'
-: 'Без связи с сервером игра работает между вкладками одного браузера.';
 const hostBadge = hostUnlocked ? '<span class="badge badge--ok">доступ открыт</span>' : (KVIZ_OPEN ? '<span class="badge badge--ok">открытый режим</span>' : '<span class="badge badge--warn">по паролю</span>');
-const demoBtn = KVIZ_OPEN
-? '<button class="btn btn--primary btn--big" type="button" data-action="go-host">▶ Провести демо-игру — бесплатно</button>'
-: '<button class="btn btn--primary btn--big" type="button" data-action="request-open">💼 Запросить доступ к проведению</button>';
 return '<div class="screen" style="max-width:860px">'
 + '<div class="hero in" style="--i:0"><h1 class="hero-title">КВИЗОСКОП</h1>'
-+ '<p class="hero-tag">Новогодняя викторина для компании и друзей: ведущий создаёт комнату, игроки заходят по QR-коду с телефона — без установок и регистраций. Наборы вопросов с фактами, картинками и музыкальными раундами MP3.</p>'
-+ '<div class="net-row" style="margin-top:1rem"><span class="chip chip--fest">🎄 Новогодний выпуск ❄</span><span class="chip chip--vio">💼 Подходит для корпоратива</span></div>'
-+ '<div class="net-row" style="margin-top:1rem">' + demoBtn + '</div>'
++ '<p class="hero-tag">Онлайн-викторина для компании и друзей: ведущий создаёт комнату, игроки заходят по QR-коду с телефона — без установок и регистраций.</p>'
 + '<div class="hero-suits" aria-hidden="true"><span>▲</span><span>◆</span><span>●</span><span>■</span></div></div>'
++ '<div class="steps-strip in" style="--i:1">'
++ '<div class="step-card"><span class="sc-num">1</span><span class="sc-ico">💻</span><span class="sc-txt">Ведущий создаёт комнату</span></div>'
++ '<div class="step-card"><span class="sc-num">2</span><span class="sc-ico">📱</span><span class="sc-txt">Игроки сканируют QR-код</span></div>'
++ '<div class="step-card"><span class="sc-num">3</span><span class="sc-ico">💡</span><span class="sc-txt">Отвечайте и читайте факты</span></div></div>'
 + '<div class="roles">'
-+ '<button class="role-card role-card--host in" style="--i:1" data-action="go-host" type="button"><span class="rc-arrow">→</span><div class="rc-icon">🎤</div><div class="rc-title">Я ведущий ' + hostBadge + '</div><div class="rc-text">Создать комнату, показать QR-код и вести игру на большом экране</div></button>'
-+ '<button class="role-card role-card--player in" style="--i:2" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">🎮</div><div class="rc-title">Я игрок</div><div class="rc-text">Отсканировать QR или ввести PIN с телефона, планшета, компьютера</div></button></div>'
-+ '<button class="role-card role-card--lib in" style="--i:3" data-action="new-pack" type="button"><span class="rc-arrow">→</span><div class="rc-icon">✍</div><div><div class="rc-title">Создайте свой набор вопросов</div><div class="rc-text">Редактор с фактами, картинками и MP3: соберите набор и отправьте на модерацию — после проверки он станет доступен всем игрокам</div></div></button>'
-+ '<div class="steps in" style="--i:4"><div class="step"><span class="st-num">1</span>Ведущий создаёт комнату</div><div class="step"><span class="st-num">2</span>Игроки сканируют QR-код</div><div class="step"><span class="st-num">3</span>Отвечайте и читайте факты!</div></div>'
-+ '<div class="lobby-cols in" style="--i:4;margin-top:16px"><div class="card players-box"><h3 style="margin-bottom:.8rem">Что внутри</h3><div class="set-chips" style="margin:0"><span class="chip">📚 ' + total + ' наборов · ' + qs + ' вопросов</span><span class="chip">💡 ' + facts + ' фактов после ответов</span><span class="chip">🖼 Картинки вопросов и ответов</span><span class="chip">🎵 MP3-раунды и MIDI-музыка</span><span class="chip">🤖 Авторежим ведения</span><span class="chip">🏆 Таблица лидеров и пьедестал</span><span class="chip">👥 До 24 игроков в комнате</span><span class="chip">✍ Наборы сообщества с модерацией</span></div></div>'
-+ '<div class="card side-box"><h3>Корпоративам и школам</h3><p class="hint" style="margin-bottom:.8rem">Подготовим набор под вашу компанию: история, продукты, внутренние шутки. Доступ ведущего выдаёт владелец по приглашению.</p>'
-+ '<button class="btn btn--ghost btn--sm btn--block" type="button" data-action="request-open">📨 Запросить доступ</button>'
-+ '<button class="btn btn--ghost btn--sm btn--block" style="margin-top:6px" type="button" data-action="go-packs">📚 Смотреть наборы вопросов</button>'
-+ '<p class="hint" style="margin-top:.7rem;text-align:center">Связь: kvizoskop@yandex.ru</p></div></div>'
-+ '<div class="net-row in" style="--i:5">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
-+ '<p class="foot-note in" style="--i:6">' + note + '</p>'
-+ '<p class="foot-note">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop.ru</p></div>';
++ '<button class="role-card role-card--host in" style="--i:2" data-action="go-host" type="button"><span class="rc-arrow">→</span><div class="rc-icon">🎤</div><div class="rc-title">Я ведущий ' + hostBadge + '</div><div class="rc-text">Создать комнату и управлять игрой</div></button>'
++ '<button class="role-card role-card--player in" style="--i:3" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📱</div><div class="rc-title">Я игрок</div><div class="rc-text">Войти по PIN или QR-коду</div></button></div>'
++ '<button class="lib-banner in" style="--i:4" type="button" data-action="go-packs">📚 Библиотека наборов вопросов · ' + total + ' наборов · ' + qs + ' вопросов</button>'
++ '<button class="create-banner in" style="--i:5" type="button" data-action="new-pack">✍ Создать свой набор вопросов и отправить на модерацию</button>'
++ '<div class="net-row in" style="--i:6">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
++ '<p class="foot-note in" style="--i:7">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop@yandex.ru</p></div>';
 }
 function tplHostLogin(){
 return '<div class="screen screen--narrow" style="max-width:470px">'
@@ -3081,6 +3131,8 @@ return '<div class="screen screen--narrow"><h2 class="screen-title in" style="--
 + '<div class="field"><label class="switch-row"><input type="checkbox" id="autoChk" ' + (setup.auto ? 'checked' : '') + '><span class="switch"></span><span>🤖 Авторежим: вопросы переключаются сами</span></label>'
 + '<div class="hint" style="margin:.55rem 0 .4rem">Пауза на экране ответа (чтение факта):</div><div class="seg">' + [8,12,20].map(t => segBtnHTML(t, t + ' с', t === setup.autoReveal, 'set-autoreveal', 't')).join('') + '</div>'
 + '<div class="hint" style="margin:.55rem 0 .4rem">Пауза на таблице лидеров:</div><div class="seg">' + [5,8,12].map(t => segBtnHTML(t, t + ' с', t === setup.autoBoard, 'set-autoboard', 't')).join('') + '</div></div>'
++ '<div class="field"><span class="field-label">Режим игры</span><div class="seg">' + segBtnHTML('solo','👤 Одиночный', setup.mode==='solo', 'set-mode', 'm') + segBtnHTML('teams','👥 Командный', setup.mode==='teams', 'set-mode', 'm') + '</div>'
++ (setup.mode==='teams' ? '<div class="hint" style="margin:.55rem 0 .4rem">Человек в команде:</div><div class="seg">' + [2,3,4,6].map(n => segBtnHTML(n, String(n), n===setup.teamSize, 'set-teamsize', 'n')).join('') + '</div><div class="hint" style="margin:.55rem 0 .4rem">Максимум команд:</div><div class="seg">' + [4,6,8,12].map(n => segBtnHTML(n, String(n), n===setup.teamsMax, 'set-teamsmax', 'n')).join('') + '</div>' : '') + '</div>'
 + '<div class="field"><span class="field-label">🤖 Боты-игроки</span><div class="range-row"><input type="range" id="botsRange" min="0" max="8" step="1" value="' + setup.bots + '" aria-label="Количество ботов"><span class="range-val" id="botsVal">' + setup.bots + '</span></div><p class="hint" style="margin-top:.5rem">Боты отвечают сами — удобно проверить набор перед игрой.</p></div>'
 + '<div class="net-row" style="justify-content:flex-start;margin-top:0">' + netStatusHTML() + '</div>'
 + '<div class="form-actions"><button class="btn btn--ghost" type="button" data-action="back-home">← Назад</button><button class="btn btn--primary btn--big" type="submit">Создать комнату 🎤</button></div>'
@@ -3286,7 +3338,7 @@ return '<div class="screen screen--narrow" style="max-width:680px"><h2 class="sc
 function tplPlayerLobby(){
 return '<div class="screen screen--narrow"><div class="card player-card in" style="--i:0"><div class="big-emoji">' + esc(me.emoji) + '</div><div class="player-name">' + esc(me.name) + '</div><span class="chip chip--vio">Вы в игре! 🎉</span><div class="wait-line">Ждём, когда ведущий начнёт <span class="spinner-dots"><i></i><i></i><i></i></span></div></div>'
 + '<div class="card players-box in" style="--i:1;margin-top:16px"><div class="box-head"><h3>В комнате <span class="count-pill" id="pCount">0</span></h3></div><div class="players-chips" id="pChips"></div></div>'
-+ '<div class="card players-box in" style="--i:2;margin-top:16px"><div class="box-head"><h3>🎵 Фоновая музыка</h3></div>' + bgmHTML() + '</div></div>';
++ (SHOW_BGM ? '<div class="card players-box in" style="--i:2;margin-top:16px"><div class="box-head"><h3>🎵 Фоновая музыка</h3></div>' + bgmHTML() + '</div>' : '') + '</div>';
 }
 function tplPlayerQuestion(){
 const q = curQ();
