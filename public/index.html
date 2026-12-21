@@ -520,6 +520,11 @@ button.opt:active{transform:scale(.97)}
 .team-lobby-head b{font-weight:800}
 .team-lobby .players-chips{margin-bottom:0;min-height:0}
 .tri-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:.4rem 0 .8rem}
+.foot-note a{color:var(--ice);text-decoration:none}
+.foot-note a:hover{text-decoration:underline}
+.modal-text a{color:var(--ice)}
+.cookie-bar{position:fixed;left:0;right:0;bottom:0;z-index:94;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:.8rem 1rem;background:rgba(7,21,40,.97);border-top:1px solid var(--line);font-size:.85rem;color:var(--muted)}
+.cookie-bar a{color:var(--ice)}
 @media (max-width:1000px){
 .editor-grid{grid-template-columns:1fr}
 .qlist-wrap{position:static}
@@ -923,6 +928,13 @@ if (/media_quota|media_too_big|bad_media/i.test(code)) return 'Лимит мед
 if (/quota/i.test(code)) return 'Лимит гостевых медиа исчерпан (15 файлов / 30 МБ).';
 if (/mode/i.test(code)) return 'Сайт закрыт для гостевых игр — нужен вход администратора.';
 if (/not_found/i.test(code)) return 'Не найдено: проверьте номер заявки или PIN.';
+if (/access_expired/i.test(code)) return 'Срок доступа истёк. Продлите его в разделе «Тарифы и оплата».';
+if (/pay_disabled/i.test(code)) return 'Оплата временно недоступна. Напишите на kvizoskop@yandex.ru';
+if (/consent_required/i.test(code)) return 'Необходимо согласие на обработку персональных данных.';
+if (/bad_email/i.test(code)) return 'Укажите корректный e-mail.';
+if (/email_mismatch/i.test(code)) return 'E-mail не совпадает с указанным при оплате.';
+if (/login_not_found/i.test(code)) return 'Аккаунт с таким логином не найден — оставьте поле пустым для нового доступа.';
+if (/bad_tariff/i.test(code)) return 'Тариф не найден. Обновите страницу.';
 return 'Ошибка сервера: ' + code;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -2270,6 +2282,7 @@ ymGoal('host_login');
 const code = String(e && e.code || e && e.message || e);
 err.textContent = /RATE/i.test(code) ? 'Слишком много попыток. Подождите 10 минут.'
 : /NETWORK|TIMEOUT/i.test(code) ? 'Сервер недоступен. Проверьте, что сервер запущен.'
+: /ACCESS_EXPIRED/i.test(code) ? 'Срок доступа истёк. Продлите на странице «Тарифы и оплата».'
 : /DISABLED/i.test(code) ? 'Аккаунт заблокирован владельцем.'
 : 'Неверный логин или пароль.';
 const card = document.querySelector('.lock-card');
@@ -3101,7 +3114,7 @@ return '<div class="fact-card in" style="--i:' + i + '"><span class="fact-ico" a
 }
 /* ==================== ШАБЛОНЫ ==================== */
 /* ==================== ПАНЕЛЬ ВЛАДЕЛЬЦА ==================== */
-const adminUI = { tab:'admins', admins:[], invites:[], requests:[], games:[], submissions:[], lines:[], range:'all' };
+const adminUI = { tab:'admins', admins:[], invites:[], requests:[], games:[], submissions:[], payments:[], lines:[], range:'all' };
 function fmtDate(ts){ return ts ? new Date(ts).toLocaleString('ru-RU', {day:'2-digit', month:'2-digit', year:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—'; }
 function fmtDur(s){ if (s == null) return '—'; s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ' мин ' + (s % 60) + ' с'; }
 function tplAdminPanel(){
@@ -3111,7 +3124,7 @@ if (adminUI.tab === 'admins'){
 body = '<div class="toolbar"><button class="btn btn--primary btn--sm" type="button" data-action="admin-create-open">＋ Создать администратора</button><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div>'
 + '<div class="pack-grid">' + (adminUI.admins.length ? adminUI.admins.map(a =>
 '<div class="card pcard"><div class="pcard-head"><div class="pcard-emoji">' + (a.role === 'owner' ? '👑' : '🎤') + '</div><div style="min-width:0"><div class="pcard-title">' + esc(a.name) + '</div><div class="pcard-meta"><span>' + esc(a.login) + '</span><span class="badge ' + (a.role === 'owner' ? 'badge--mag' : 'badge--vio') + '">' + a.role + '</span><span class="badge ' + (a.status === 'active' ? 'badge--ok' : 'badge--warn') + '">' + (a.status === 'active' ? 'активен' : 'заблокирован') + '</span></div></div></div>'
-+ '<div class="pcard-meta"><span>Вход: ' + fmtDate(a.lastLoginAt) + '</span><span>Создан: ' + fmtDate(a.createdAt) + ' (' + esc(a.createdBy) + ')</span></div>'
++ '<div class="pcard-meta"><span>Вход: ' + fmtDate(a.lastLoginAt) + '</span><span>Создан: ' + fmtDate(a.createdAt) + ' (' + esc(a.createdBy) + ')</span>' + (a.role !== 'owner' ? '<span>Доступ: ' + (a.accessUntil ? 'до ' + fmtDate(a.accessUntil) : 'бессрочно') + '</span>' : '') + '</div>'
 + (a.role === 'owner' ? '<p class="hint">Аккаунт владельца нельзя заблокировать или удалить.</p>'
 : '<div class="pcard-actions"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-status" data-id="' + esc(a.login) + '">' + (a.status === 'active' ? '🚫 Заблокировать' : '✅ Разблокировать') + '</button><button class="btn btn--ghost btn--sm" type="button" data-action="admin-reset" data-id="' + esc(a.login) + '">🔑 Сброс пароля</button><button class="btn btn--danger btn--sm" type="button" data-action="admin-del" data-id="' + esc(a.login) + '">🗑 Удалить</button></div>')
 + '</div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">🛡</div>Список пуст</div>') + '</div>';
@@ -3161,12 +3174,27 @@ body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button
 + (s.status !== 'approved' ? '<button class="btn btn--primary btn--sm" type="button" data-action="submod-approve" data-id="' + esc(s.id) + '">✅ Одобрить</button><button class="btn btn--danger btn--sm" type="button" data-action="submod-reject" data-id="' + esc(s.id) + '">↩ Вернуть</button>' : '<span class="hint">Опубликован: ' + esc(s.packId || '') + '</span>')
 + '<button class="btn btn--danger btn--sm" type="button" data-action="submod-delete" data-id="' + esc(s.id) + '">🗑 Удалить</button>'
 + '</div></div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">📨</div>Заявок на наборы пока нет</div>') + '</div>';
+} else if (adminUI.tab === 'pay'){
+const P = adminUI.payments;
+const paid = P.filter(x => x.status === 'paid');
+const sum = paid.reduce((s,x) => s + (Number(x.sum) || 0), 0);
+body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button><button class="btn btn--primary btn--sm" type="button" data-action="pay-manual">＋ Отметить оплату вручную</button></div>'
++ '<div class="set-chips"><span class="chip chip--ok">Оплачено: ' + paid.length + '</span><span class="chip">Сумма: ' + sum + ' ₽</span><span class="chip chip--warn">Ожидают: ' + P.filter(x => x.status === 'new').length + '</span></div>'
++ '<div class="pack-grid">' + (P.length ? P.map(o =>
+'<div class="card pcard"><div class="pcard-head"><div class="pcard-emoji">' + (o.status === 'paid' ? '✅' : o.status === 'refunded' ? '↩' : '⏳') + '</div><div style="min-width:0"><div class="pcard-title">Заказ №' + esc(o.invId) + ' · ' + esc(o.tariff) + '</div>'
++ '<div class="pcard-meta"><span class="badge ' + (o.status === 'paid' ? 'badge--ok' : o.status === 'new' ? 'badge--warn' : 'badge--mag') + '">' + esc(o.status) + '</span><span>' + o.sum + ' ₽</span><span>' + fmtDate(o.createdAt) + '</span></div></div></div>'
++ '<div class="pcard-meta"><span>' + esc(o.email) + '</span>' + (o.login ? '<span>логин: ' + esc(o.login) + '</span>' : '') + '</div>'
++ (o.inviteCode ? '<p class="hint">Код: <b>' + esc(o.inviteCode) + '</b></p>' : '')
++ (o.grantedLogin ? '<p class="hint">Продлён доступ: <b>' + esc(o.grantedLogin) + '</b> на ' + o.days + ' дней</p>' : '')
++ '<div class="pcard-actions">' + (o.inviteCode ? '<button class="btn btn--ghost btn--sm" type="button" data-action="copy-text" data-id="' + esc(o.inviteCode) + '">⧉ Код</button>' : '')
++ (o.status === 'paid' ? '<button class="btn btn--danger btn--sm" type="button" data-action="pay-refund" data-id="' + esc(o.invId) + '">↩ Возврат</button>' : '')
++ '</div></div>').join('') : '<div class="card empty" style="grid-column:1/-1"><div class="empty-icon">💳</div>Заказов пока нет</div>') + '</div>';
 } else {
 body = '<div class="toolbar"><button class="btn btn--ghost btn--sm" type="button" data-action="admin-refresh">🔄 Обновить</button></div><pre class="diag-rules" style="max-height:52vh;overflow:auto">' + (adminUI.lines.length ? adminUI.lines.map(esc).join('\n') : 'Журнал пуст') + '</pre>';
 }
 return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Панель администратора 🛡</h2><p class="screen-sub in" style="--i:0">Вы вошли как ' + esc(me.name || '') + ' (' + esc(me.login || '') + ')</p>'
 + '<div class="net-row in" style="--i:0"><span class="chip ' + (KVIZ_OPEN ? 'chip--ok' : 'chip--warn') + '">Режим сайта: ' + (KVIZ_OPEN ? '🌍 открыт' : '🔒 закрыт') + '</span><button class="btn btn--ghost btn--sm" type="button" data-action="mode-toggle">' + (KVIZ_OPEN ? 'Закрыть для гостей' : 'Открыть для гостей') + '</button></div>'
-+ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'submod' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="submod">📨 Модерация</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="diag">🩺 Диагностика</button><button class="btn btn--ghost btn--sm" type="button" data-action="admin-logout">🚪 Выйти</button><button class="btn btn--danger btn--sm" type="button" data-action="admin-logout-full">🔥 Выйти и забыть пароль</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
++ '<div class="toolbar in" style="--i:1"><div class="seg"><button class="seg-btn' + (adminUI.tab === 'admins' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="admins">Администраторы</button><button class="seg-btn' + (adminUI.tab === 'invites' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="invites">Приглашения</button><button class="seg-btn' + (adminUI.tab === 'requests' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="requests">Заявки</button><button class="seg-btn' + (adminUI.tab === 'games' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="games">📊 Статистика</button><button class="seg-btn' + (adminUI.tab === 'submod' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="submod">📨 Модерация</button><button class="seg-btn' + (adminUI.tab === 'pay' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="pay">💳 Платежи</button><button class="seg-btn' + (adminUI.tab === 'journal' ? ' active' : '') + '" type="button" data-action="admin-tab" data-id="journal">Журнал</button></div><button class="btn btn--ghost btn--sm" type="button" data-action="diag">🩺 Диагностика</button><button class="btn btn--ghost btn--sm" type="button" data-action="admin-logout">🚪 Выйти</button><button class="btn btn--danger btn--sm" type="button" data-action="admin-logout-full">🔥 Выйти и забыть пароль</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
 + body + '</div>';
 }
 function mountAdminPanel(){ Music.stop(); }
@@ -3177,6 +3205,7 @@ else if (adminUI.tab === 'invites') adminUI.invites = (await KvizAuth.call('invi
 else if (adminUI.tab === 'requests') adminUI.requests = (await KvizAuth.call('request-list')).requests || [];
 else if (adminUI.tab === 'games') adminUI.games = (await KvizAuth.call('games-list')).games || [];
 else if (adminUI.tab === 'submod') adminUI.submissions = (await KvizAuth.call('pack-submission-list')).submissions || [];
+else if (adminUI.tab === 'pay') adminUI.payments = (await KvizAuth.call('pay-list')).payments || [];
 else adminUI.lines = (await KvizAuth.call('audit-read')).lines || [];
 } catch(e){ toast(fbErrText(e), 'err'); }
 render(true);
@@ -3188,6 +3217,72 @@ if (isDemoSession()) { KvizAuth.logout(); hostUnlocked = false; store.sdel(K_HOK
 if (role === 'none') uiScreen = 'landing';
 Music.stop();
 render(true);
+}
+/* ==================== ТАРИФЫ И ОПЛАТА ==================== */
+let payTariffs = [], payEnabledFlag = false, payTest = false;
+const K_PAYEMAIL = 'kviz:payEmail', K_PAYINV = 'kviz:payInv';
+const TARIFFS_FALLBACK = [
+{ id:'start', title:'Старт · 7 дней', days:7, price:490, note:'Один ведущий, все наборы, до 24 игроков в комнате' },
+{ id:'month', title:'Месяц · 30 дней', days:30, price:990, note:'Все наборы, авторежим, командный режим, статистика' },
+{ id:'corp', title:'Корпоратив · 30 дней', days:30, price:2490, note:'Приоритетная поддержка и помощь с набором под вашу компанию' }
+];
+async function loadTariffs(){
+try { const r = await KvizAuth.pub('pay-tariffs', {}); payTariffs = r.tariffs || []; payEnabledFlag = !!r.enabled; payTest = !!r.test; }
+catch(e){ payTariffs = []; payEnabledFlag = false; }
+}
+function tplPricing(){
+const list = payTariffs.length ? payTariffs : TARIFFS_FALLBACK;
+const cards = list.map((t,i) => '<div class="card pcard in" style="--i:' + i + '"><div class="pcard-head"><div class="pcard-emoji">' + (t.id === 'corp' ? '🏢' : t.id === 'month' ? '📅' : '🚀') + '</div><div style="min-width:0"><div class="pcard-title">' + esc(t.title) + '</div><div class="pcard-meta"><span>' + t.days + ' дней доступа</span></div></div></div><p class="hint">' + esc(t.note) + '</p><div class="place-num" style="font-size:2.1rem">' + t.price + ' ₽</div><div class="pcard-actions"><button class="btn btn--primary btn--block" type="button" data-action="pay-buy" data-id="' + esc(t.id) + '" ' + (payEnabledFlag ? '' : 'disabled') + '>Купить доступ</button></div></div>').join('');
+return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:0">Тарифы и оплата 💳</h2>'
++ '<p class="screen-sub in" style="--i:0">Оплата картой через Robokassa · чек НПД приходит на e-mail автоматически · игроки всегда бесплатны</p>'
++ (payTest ? '<div class="net-row"><span class="chip chip--warn">🧪 Тестовый режим оплаты</span></div>' : '')
++ (!payEnabledFlag ? '<div class="card" style="padding:1rem;margin-bottom:1rem"><p class="hint" style="text-align:center">Онлайн-оплата подключается. Чтобы купить доступ сейчас, напишите на <a href="mailto:kvizoskop@yandex.ru">kvizoskop@yandex.ru</a> — выставим счёт и выдадим код доступа.</p></div>' : '')
++ '<div class="pack-grid">' + cards + '</div>'
++ '<div class="net-row in" style="--i:4"><button class="btn btn--ghost btn--sm" type="button" data-action="pay-check">🔎 Проверить оплату / получить код</button><button class="btn btn--ghost btn--sm" type="button" data-action="demo-game">🎲 Демо-игра</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
++ '<p class="foot-note">Оплачивая, вы принимаете <a href="/offer.html" target="_blank">оферту</a>, <a href="/privacy.html" target="_blank">политику ПДн</a> и <a href="/refund.html" target="_blank">условия возврата</a>. Услуги оказывает самозанятый, НДС не облагается.</p></div>';
+}
+function buyTariff(id){
+const t = (payTariffs.length ? payTariffs : TARIFFS_FALLBACK).find(x => x.id === id);
+if (!t) return;
+openModal({ title:'Оплата: ' + t.title, wide:true,
+html:'<p>Сумма: <b>' + t.price + ' ₽</b> · срок доступа ' + t.days + ' дней.</p>'
++ '<input class="input" id="pyEmail" type="email" placeholder="E-mail для чека и кода доступа" value="' + esc(store.get(K_PAYEMAIL) || '') + '">'
++ '<input class="input" id="pyLogin" placeholder="Логин для продления (если аккаунт уже есть)" style="margin-top:8px" autocapitalize="none">'
++ '<label class="switch-row" style="margin-top:12px"><input type="checkbox" id="pyConsent"><span class="switch"></span><span>Принимаю <a href="/offer.html" target="_blank">оферту</a> и даю <a href="/consent.html" target="_blank">согласие на обработку ПДн</a></span></label>',
+ok:'Перейти к оплате', cb:async () => {
+const email = byId('pyEmail').value.trim();
+if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Укажите корректный e-mail', 'err'); return; }
+if (!byId('pyConsent').checked) { toast('Нужно принять оферту и согласие', 'err'); return; }
+try {
+store.set(K_PAYEMAIL, email);
+const r = await KvizAuth.pub('pay-create', { tariff:id, email, login: byId('pyLogin').value.trim(), consent:true });
+store.set(K_PAYINV, String(r.invId));
+toast('Переходим к оплате…', 'info');
+location.href = r.url;
+} catch(e){ toast(fbErrText(e), 'err'); }
+}});
+}
+function payCheckModal(inv){
+openModal({ title:'Проверить оплату', html:'<input class="input" id="pcInv" placeholder="Номер заказа" value="' + esc(inv || store.get(K_PAYINV) || '') + '"><input class="input" id="pcEmail" placeholder="E-mail, указанный при оплате" style="margin-top:8px" value="' + esc(store.get(K_PAYEMAIL) || '') + '">', ok:'Проверить', cb:async () => {
+try {
+const em = byId('pcEmail').value.trim();
+const r = await KvizAuth.pub('pay-status', { invId: byId('pcInv').value.trim(), email: em });
+store.set(K_PAYEMAIL, em); store.set(K_PAYINV, String(r.invId));
+if (r.status !== 'paid'){ openModal({ title:'Заказ №' + r.invId, text:'Статус: ' + (r.status === 'new' ? 'ожидает оплаты' : 'отменён или возвращён') + '. Если оплата прошла — подождите минуту и проверьте снова.', ok:'Закрыть' }); return; }
+openModal({ title:'✅ Оплата получена', wide:true,
+html: r.grantedLogin ? '<p>Доступ продлён для аккаунта <b>' + esc(r.grantedLogin) + '</b> на ' + r.days + ' дней. Войдите в раздел ведущего.</p>'
+: '<p>Ваш код доступа (одноразовый, активируйте в течение 7 дней):</p><pre class="diag-rules">' + esc(r.inviteCode || '') + '</pre><p class="hint">Главная → «Я ведущий» → «Активировать приглашение».</p>',
+ok: r.inviteCode ? 'Копировать код' : 'Закрыть', cb: r.inviteCode ? () => copyText(r.inviteCode, 'Код скопирован') : null });
+} catch(e){ toast(fbErrText(e), 'err'); }
+}});
+}
+function cookieBanner(){
+if (store.get('kviz:cookieOk') === '1') return;
+const d = document.createElement('div');
+d.className = 'cookie-bar';
+d.innerHTML = '<span>Мы используем cookies и Яндекс.Метрику для аналитики. Продолжая, вы соглашаетесь с <a href="/privacy.html" target="_blank">политикой обработки данных</a>.</span><button class="btn btn--primary btn--sm" type="button">Принять</button>';
+d.querySelector('button').addEventListener('click', () => { store.set('kviz:cookieOk','1'); d.remove(); });
+document.body.appendChild(d);
 }
 function tplLanding(){
 const total = allPacks().length;
@@ -3206,9 +3301,11 @@ return '<div class="screen" style="max-width:860px">'
 + '<button class="role-card role-card--player in" style="--i:3" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📱</div><div class="rc-title">Я игрок</div><div class="rc-text">Войти по PIN или QR-коду</div></button></div>'
 + '<button class="lib-banner in" style="--i:4" type="button" data-action="go-packs">📚 Библиотека наборов вопросов · ' + total + ' наборов · ' + qs + ' вопросов</button>'
 + '<button class="create-banner in" style="--i:5" type="button" data-action="new-pack">✍ Создать свой набор вопросов и отправить на модерацию</button>'
++ '<button class="btn btn--ghost btn--big btn--block in" style="--i:6;margin-bottom:.6rem" type="button" data-action="go-pricing">💳 Тарифы и оплата доступа</button>'
 + '<button class="btn btn--demo btn--big btn--block in" style="--i:6;margin-bottom:1rem" type="button" data-action="demo-game">🎲 Демо-игра — выберите набор из 5 случайных, до 5 игроков</button>'
 + '<div class="net-row in" style="--i:6">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
-+ '<p class="foot-note in" style="--i:7">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop@yandex.ru</p></div>';
++ '<p class="foot-note">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop@yandex.ru</p>'
++ '<p class="foot-note"><a href="/offer.html" target="_blank">Оферта</a> · <a href="/privacy.html" target="_blank">Политика ПДн</a> · <a href="/consent.html" target="_blank">Согласие</a> · <a href="/refund.html" target="_blank">Возврат</a> · <a href="/contacts.html" target="_blank">Контакты</a></p></div>';
 }
 function tplHostLogin(){
 return '<div class="screen screen--narrow" style="max-width:470px">'
@@ -3545,6 +3642,7 @@ if (uiScreen === 'teamPick' && pendingJoin) return {key:'teamPick', html:tplTeam
 if (uiScreen === 'adminPanel' && hostUnlocked && window.KvizAuth && KvizAuth.me() && KvizAuth.me().role === 'owner') return {key:'admin', html:tplAdminPanel(), mount:mountAdminPanel};
 if (uiScreen === 'myPacks') return {key:'myPacks', html:tplMyPacks()};
 if (uiScreen === 'pickPack') return {key:'pick-' + setup.packId + '-' + lib.section, html:tplPickPack()};
+if (uiScreen === 'pricing') return {key:'pricing-' + payTariffs.length + '-' + payEnabledFlag, html:tplPricing()};
 if (uiScreen === 'packs') return {key:'packs', html:tplPacks()};
 if (uiScreen === 'editor' && editor.pack) return {key:'editor-' + editor.pack.id + '-' + editor.qi + '-' + editor.prev, html:tplEditor(), mount:mountEditor};
 return {key:'landing', html:tplLanding()};
@@ -3682,7 +3780,9 @@ const c = byId('ctxChip');
 if (role === 'host' && room) c.innerHTML = '<button class="chip chip--pin" type="button" data-action="copy-pin" title="Скопировать PIN">PIN <b>' + room.pin + '</b> ⧉</button>';
 else if (role === 'player' && me) c.innerHTML = '<span class="chip">' + esc(me.emoji) + ' ' + esc(me.name) + '</span>';
 else if (uiScreen === 'editor' && editor.pack) c.innerHTML = '<span class="chip">✎ ' + esc(editor.pack.name) + '</span>';
+if (uiScreen === 'pricing') return {key:'pricing-' + payTariffs.length + '-' + payEnabledFlag, html:tplPricing()};
 else if (uiScreen === 'packs') c.innerHTML = '<span class="chip">📚 Наборы вопросов</span>';
+else if (uiScreen === 'pricing') c.innerHTML = '<span class="chip">💳 Тарифы и оплата</span>';
 else if (uiScreen === 'teamPick') c.innerHTML = '<span class="chip">👥 Выбор команды</span>';
 else if (uiScreen === 'pickPack') c.innerHTML = '<span class="chip">📚 Выбор вопросов</span>';
 else if (uiScreen === 'myPacks') c.innerHTML = '<span class="chip">📨 Мои заявки</span>';
@@ -4074,7 +4174,7 @@ else if (a === 'admin-del') openModal({ title:'Удалить администр
 else if (a === 'invite-create') KvizAuth.call('invite-create').then(r => { openModal({ title:'Приглашение создано', html:'<p>Передайте этот код человеку — на сайте он выберет «Активировать приглашение»:</p><pre class="diag-rules">' + esc(r.invite.code) + '</pre><p class="hint">Одноразовое, действует 7 дней.</p>', ok:'Копировать', cb:() => copyText(r.invite.code, 'Код скопирован') }); if (adminUI.tab === 'invites') adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'invite-revoke') KvizAuth.call('invite-revoke', { code: id }).then(() => { toast('Приглашение отозвано', 'ok'); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'invite-open') openModal({ title:'Активировать приглашение', html:'<input class="input" id="ivCode" placeholder="Код KVIZ-XXXX-XXXX" autocapitalize="characters"><input class="input" id="ivLogin" placeholder="Ваш логин (латиница)" style="margin-top:8px" autocapitalize="none"><input class="input" id="ivName" placeholder="Имя для отображения" style="margin-top:8px"><input class="input" id="ivPass" type="password" placeholder="Пароль (минимум 8 символов)" style="margin-top:8px"><input class="input" id="ivPass2" type="password" placeholder="Повторите пароль" style="margin-top:8px">', ok:'Создать аккаунт и войти', cb:async () => { const p1 = byId('ivPass').value, p2 = byId('ivPass2').value; if (p1 !== p2) { toast('Пароли не совпадают', 'err'); return; } try { await KvizAuth.redeemInvite(byId('ivCode').value, byId('ivLogin').value, byId('ivName').value, p1); hostUnlocked = true; store.sset(K_HOK, '1'); subscribeServerPacks(); uiScreen = 'setup'; render(true); Confetti.burst(innerWidth/2, innerHeight*.3, 60); toast('Доступ открыт — добро пожаловать!', 'ok'); ymGoal('invite_activated'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
-else if (a === 'request-open') openModal({ title:'Запросить доступ', html:'<p>Оставьте заявку: владелец рассмотрит её и передаст вам пригласительный код.</p><input class="input" id="rqName" placeholder="Ваше имя" maxlength="24"><input class="input" id="rqContact" placeholder="Контакт для связи (email или @telegram)" maxlength="64" style="margin-top:8px"><textarea class="textarea" id="rqComment" placeholder="Пара слов о себе (необязательно)" maxlength="200" style="margin-top:8px"></textarea>', ok:'Отправить заявку', cb:async () => { try { const r = await KvizAuth.pub('request-create', { name: byId('rqName').value, contact: byId('rqContact').value, comment: byId('rqComment').value }); openModal({ title:'Заявка отправлена', html:'<p>Сохраните номер — по нему проверяется статус и выдаётся приглашение:</p><pre class="diag-rules">' + esc(r.ticket) + '</pre><p class="hint">Кнопка «Проверить заявку» есть на экране входа.</p>', ok:'Копировать номер', cb:() => copyText(r.ticket, 'Номер заявки скопирован') }); ymGoal('access_requested'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
+else if (a === 'request-open') openModal({ title:'Запросить доступ', html:'<p>Оставьте заявку: владелец рассмотрит её и передаст вам пригласительный код.</p><input class="input" id="rqName" placeholder="Ваше имя" maxlength="24"><input class="input" id="rqContact" placeholder="Контакт для связи (email или @telegram)" maxlength="64" style="margin-top:8px"><textarea class="textarea" id="rqComment" placeholder="Пара слов о себе (необязательно)" maxlength="200" style="margin-top:8px"></textarea><label class="switch-row" style="margin-top:12px"><input type="checkbox" id="rqConsent"><span class="switch"></span><span>Даю <a href="/consent.html" target="_blank">согласие на обработку персональных данных</a></span></label>', ok:'Отправить заявку', cb:async () => { if (!byId('rqConsent') || !byId('rqConsent').checked) { toast('Нужно согласие на обработку данных', 'err'); return; } try { const r = await KvizAuth.pub('request-create', { name: byId('rqName').value, contact: byId('rqContact').value, comment: byId('rqComment').value }); openModal({ title:'Заявка отправлена', html:'<p>Сохраните номер — по нему проверяется статус и выдаётся приглашение:</p><pre class="diag-rules">' + esc(r.ticket) + '</pre><p class="hint">Кнопка «Проверить заявку» есть на экране входа.</p>', ok:'Копировать номер', cb:() => copyText(r.ticket, 'Номер заявки скопирован') }); ymGoal('access_requested'); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
 else if (a === 'request-check') openModal({ title:'Проверить заявку', html:'<input class="input" id="rqTicket" placeholder="Номер заявки REQ-XXXX-XXXX" autocapitalize="characters">', ok:'Проверить', cb:async () => { try { const r = await KvizAuth.pub('request-status', { ticket: byId('rqTicket').value }); const txt = r.status === 'pending' ? 'Заявка на рассмотрении. Ожидайте решения владельца.' : r.status === 'rejected' ? 'Заявка отклонена.' : 'Заявка одобрена! Ваш пригласительный код:'; const hasCode = r.status === 'approved' && r.inviteCode && !r.inviteUsed; openModal({ title:'Статус заявки', html:'<p>' + txt + '</p>' + (r.status === 'approved' && r.inviteCode ? '<pre class="diag-rules">' + esc(r.inviteCode) + '</pre><p class="hint">' + (r.inviteUsed ? 'Приглашение уже использовано.' : 'Введите этот код в форме «Активировать приглашение» на экране входа.') + '</p>' : ''), ok: hasCode ? 'Копировать код' : 'Закрыть', cb: hasCode ? () => copyText(r.inviteCode, 'Код скопирован') : null }); } catch(e){ toast('Заявка не найдена: проверьте номер', 'err'); } } });
 else if (a === 'request-approve') KvizAuth.call('request-decide', { id, decision: 'approve' }).then(r => { openModal({ title:'Заявка одобрена', html:'<p>Передайте заявителю пригласительный код (он также увидит его при проверке номера заявки):</p><pre class="diag-rules">' + esc(r.inviteCode) + '</pre>', ok:'Копировать', cb:() => copyText(r.inviteCode, 'Код скопирован') }); adminLoad(); }).catch(e => toast('Ошибка: ' + (e.code || e), 'err'));
 else if (a === 'request-reject') openModal({ title:'Отклонить заявку?', text:'Заявитель увидит статус «отклонена» при проверке номера заявки.', ok:'Отклонить', danger:true, cb:async () => { try { await KvizAuth.call('request-decide', { id, decision: 'reject' }); toast('Заявка отклонена', 'info'); adminLoad(); } catch(e){ toast('Ошибка: ' + (e.code || e), 'err'); } } });
@@ -4117,6 +4217,11 @@ else if (a === 'admin-logout') { uiScreen = 'landing'; Music.stop(); render(true
 else if (a === 'admin-logout-full') { lockHost(); toast('Сессия завершена: пароль и токен удалены с устройства', 'info'); }
 else if (a === 'demo-game') createDemoRoom();
 else if (a === 'demo-pick') { const p = demoPool.find(x => x.id === id) || findPack(id); byId('modal').hidden = true; modalCb = null; modalCancelCb = null; if (!p) { toast('Набор не найден', 'err'); return; } startRoomFromPack(p, { demo: true }); }
+else if (a === 'go-pricing') { Music.stop(); uiScreen = 'pricing'; render(true); loadTariffs().then(() => render(true)); }
+else if (a === 'pay-buy') buyTariff(id);
+else if (a === 'pay-check') payCheckModal('');
+else if (a === 'pay-manual') openModal({ title:'Отметить заказ оплаченным', html:'<input class="input" id="pmInv" placeholder="Номер заказа">', ok:'Отметить', cb:async () => { try { const r = await KvizAuth.call('pay-mark-paid', { invId: byId('pmInv').value.trim() }); toast('Заказ оплачен: ' + (r.grantedLogin || r.inviteCode), 'ok'); adminLoad(); } catch(e){ toast(fbErrText(e), 'err'); } } });
+else if (a === 'pay-refund') openModal({ title:'Возврат по заказу ' + id, text:'Статус станет «возвращён», неиспользованный код будет отозван, продлённый доступ — прекращён. Деньги возвращаются вручную через кабинет Robokassa.', ok:'Пометить возврат', danger:true, cb:async () => { try { await KvizAuth.call('pay-refund', { invId:id, note:'возврат владельцем' }); toast('Отмечен возврат', 'info'); adminLoad(); } catch(e){ toast(fbErrText(e), 'err'); } } });
 else if (a === 'modal-ok') closeModal(true);
 else if (a === 'modal-cancel') closeModal(false);
 });
@@ -4232,6 +4337,16 @@ lastNavKey = navKey(); lastNavRoleNone = role === 'none'; navStack = [lastNavKey
 try { history.replaceState({kvizNav:1}, ''); } catch(e){}
 render(true);
 updateNetStatus();
+cookieBanner();
+const pq = new URLSearchParams(location.search);
+if (pq.get('pay') && role === 'none') {
+uiScreen = 'pricing';
+await loadTariffs();
+render(true);
+if (pq.get('pay') === 'ok') payCheckModal(pq.get('InvId') || pq.get('inv') || '');
+else toast('Оплата не завершена. Попробуйте снова или напишите на kvizoskop@yandex.ru', 'err');
+try { history.replaceState({}, '', location.pathname); } catch(e){}
+}
 setInterval(playerPing, 5000);
 setInterval(refreshMode, 60000);
 requestAnimationFrame(loop);

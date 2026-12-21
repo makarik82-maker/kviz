@@ -30,6 +30,8 @@ const PACKS_FILE = path.join(DATA_DIR, 'packs.json');
 const SECTIONS_FILE = path.join(DATA_DIR, 'sections.json');
 const PACKS_SEED_FILE = path.join(DATA_DIR, 'packs-seed.json');
 const SUBMISSIONS_FILE = path.join(DATA_DIR, 'submissions.json');
+const PAY_CONFIG_FILE = path.join(DATA_DIR, 'pay-config.json');
+const PAYMENTS_FILE = path.join(DATA_DIR, 'payments.json');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
 const ROOM_GRACE = 120 * 1000;
@@ -161,9 +163,11 @@ function loginAllowed(ip){
   return true;
 }
 function activeAdmin(conn){
-  if (!conn || !(conn.tokenExp > Date.now())) return null;
-  const a = adminById(conn.adminId);
-  return a && a.status === 'active' ? a : null;
+if (!conn || !(conn.tokenExp > Date.now())) return null;
+const a = adminById(conn.adminId);
+if (!a || a.status !== 'active') return null;
+if (a.role !== 'owner' && a.accessUntil && a.accessUntil < Date.now()) return null;
+return a;
 }
 function ownerAdmin(conn){ const a = activeAdmin(conn); return a && a.role === 'owner' ? a : null; }
 
@@ -331,7 +335,59 @@ function subView(s, withPack){
   if (withPack) v.pack = s.pack;
   return v;
 }
-
+/* ---------- Платежи Robokassa ---------- */
+let payCfg = null, payments = [], paySeq = 1000;
+const payAttempts = new Map();
+const TARIFFS = [
+{ id:'start', title:'Старт · 7 дней', days:7, price:490, note:'Один ведущий, все наборы, до 24 игроков в комнате' },
+{ id:'month', title:'Месяц · 30 дней', days:30, price:990, note:'Все наборы, авторежим, командный режим, статистика' },
+{ id:'corp', title:'Корпоратив · 30 дней', days:30, price:2490, note:'Приоритетная поддержка и помощь с набором под вашу компанию' }
+];
+const tariffById = id => TARIFFS.find(t => t.id === String(id || ''));
+function loadPayConfig(){ try { payCfg = JSON.parse(fs.readFileSync(PAY_CONFIG_FILE,'utf8')); } catch(e){ payCfg = null; } }
+function loadPayments(){
+try { const a = JSON.parse(fs.readFileSync(PAYMENTS_FILE,'utf8')); payments = Array.isArray(a) ? a : []; } catch(e){ payments = []; }
+paySeq = payments.reduce((m,p) => Math.max(m, Number(p.invId) || 0), 1000) + 1;
+}
+function savePayments(){ fs.writeFileSync(PAYMENTS_FILE, JSON.stringify(payments, null, 1)); }
+function payEnabled(){ return !!(payCfg && payCfg.login && payCfg.pass1 && payCfg.pass2); }
+function payHash(s){ return crypto.createHash((payCfg && payCfg.hash) || 'md5').update(s, 'utf8').digest('hex'); }
+function paySignInit(invId, sum){ return payHash(payCfg.login + ':' + sum + ':' + invId + ':' + payCfg.pass1); }
+function paySignResult(sum, invId){ return payHash(sum + ':' + invId + ':' + payCfg.pass2); }
+function payAllowed(ip){
+const now = Date.now(), a = payAttempts.get(ip);
+if (!a || now > a.until){ payAttempts.set(ip, { n:1, until: now + 3600000 }); return true; }
+if (a.n >= 6) return false;
+a.n++; return true;
+}
+function payUrl(o){
+const sum = Number(o.sum).toFixed(2);
+const p = new URLSearchParams({ MerchantLogin: payCfg.login, OutSum: sum, InvId: String(o.invId),
+Description: o.desc, SignatureValue: paySignInit(o.invId, sum), Culture: 'ru', Encoding: 'utf-8' });
+if (payCfg.test) p.set('IsTest','1');
+return 'https://auth.robokassa.ru/Merchant/Index.aspx?' + p.toString();
+}
+function provisionOrder(o, source){
+if (o.status === 'paid') return o;
+o.status = 'paid'; o.paidAt = Date.now(); o.source = source || 'robokassa';
+const days = Number(o.days) || 0;
+const a = o.login ? findAdmin(normLogin(o.login)) : null;
+if (a && a.role !== 'owner'){
+const base = Math.max(Date.now(), Number(a.accessUntil) || 0);
+a.accessUntil = days ? base + days * DAY : 0;
+o.grantedLogin = a.login;
+saveAdminsSync();
+audit('pay_extend', '-', a.login, 'inv=' + o.invId + ' days=' + days);
+} else {
+const iv = { code: newInviteCode(), createdBy:'robokassa', createdAt: Date.now(), expiresAt: Date.now() + INVITE_TTL,
+usedBy:null, usedAt:null, revoked:false, accessDays: days, forEmail: o.email, forOrder: o.invId };
+invites.push(iv); saveInvites();
+o.inviteCode = iv.code;
+audit('pay_invite', '-', o.email, 'inv=' + o.invId + ' code=' + iv.code);
+}
+savePayments();
+return o;
+}
 /* ---------- Режим сайта и гости ---------- */
 let siteConfig = { accessMode: 'closed', changedBy: 'init', changedAt: Date.now() };
 let configMtime = 0;
@@ -595,6 +651,7 @@ async function handleOp(conn, m){
     audit(ok ? 'login_ok' : 'login_fail', conn.ip, login);
     if (a && a.status !== 'active') throw srvErr('ACCOUNT_DISABLED');
     if (!ok) throw srvErr('BAD_PASSWORD');
+    if (a.role !== 'owner' && a.accessUntil && a.accessUntil < Date.now()) throw srvErr('ACCESS_EXPIRED');
     const token = crypto.randomBytes(24).toString('hex');
     const exp = Date.now() + TOKEN_TTL;
     tokens.set(token, { exp, adminId: a.id });
@@ -613,15 +670,16 @@ async function handleOp(conn, m){
       return { expiresAt: rec.exp, admin: { login: 'guest', name: 'Гостевой ведущий', role: 'guest' } };
     }
     reloadAdminsIfChanged();
-    const a = adminById(rec.adminId);
+    const a = adminById(rec.adminId);f (!a || a.s
     if (!a || a.status !== 'active') throw srvErr('BAD_TOKEN');
+    if (a.role !== 'owner' && a.accessUntil && a.accessUntil < Date.now()) throw srvErr('ACCESS_EXPIRED');
     conn.tokenExp = rec.exp; conn.adminId = a.id; conn.role = 'admin';
     return { expiresAt: rec.exp, admin: { login: a.login, name: a.name, role: a.role } };
   }
 
   if (op === 'admin-list'){
     if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
-    return { admins: admins.map(a => ({ login: a.login, name: a.name, role: a.role, status: a.status, createdAt: a.createdAt, createdBy: a.createdBy, lastLoginAt: a.lastLoginAt || 0 })) };
+    return { admins: admins.map(a => ({ login: a.login, name: a.name, role: a.role, status: a.status, createdAt: a.createdAt, createdBy: a.createdBy, lastLoginAt: a.lastLoginAt || 0, accessUntil: a.accessUntil || 0 })) };
   }
   if (op === 'admin-create'){
     const o = ownerAdmin(conn); if (!o) throw srvErr('PERMISSION_DENIED');
@@ -699,7 +757,7 @@ async function handleOp(conn, m){
     if (pass.length < 8) throw srvErr('BAD_PASSWORD_SHORT');
     if (findAdmin(login)) throw srvErr('LOGIN_TAKEN');
     const salt = crypto.randomBytes(16).toString('hex');
-    const rec = { id: 'a' + nid(), login, name, salt, hash: hashPass(pass, salt), role: 'admin', status: 'active', createdAt: Date.now(), createdBy: 'invite:' + code, lastLoginAt: Date.now() };
+    const rec = { id: 'a' + nid(), login, name, salt, hash: hashPass(pass, salt), role: 'admin', status: 'active', createdAt: Date.now(), createdBy: 'invite:' + code, lastLoginAt: Date.now(), accessUntil: iv.accessDays ? Date.now() + Number(iv.accessDays) * DAY : 0 };
     admins.push(rec);
     iv.usedBy = login; iv.usedAt = Date.now();
     const rq = requests.find(x => x.inviteCode === iv.code);
@@ -901,6 +959,49 @@ async function handleOp(conn, m){
     audit('demo_login', conn.ip, gid);
     return { token, expiresAt: exp, admin: { login: 'demo', name: 'Демо-ведущий', role: 'guest' } };
   }
+  if (op === 'pay-tariffs') return { enabled: payEnabled(), test: !!(payCfg && payCfg.test), tariffs: TARIFFS };
+  if (op === 'pay-create'){
+    if (!payEnabled()) throw srvErr('PAY_DISABLED');
+    if (!payAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
+    const t = tariffById(m.tariff); if (!t) throw srvErr('BAD_TARIFF');
+    if (!m.consent) throw srvErr('CONSENT_REQUIRED');
+    const email = String(m.email || '').trim().slice(0,64);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw srvErr('BAD_EMAIL');
+    const lg = normLogin(m.login || '');
+    if (lg && !findAdmin(lg)) throw srvErr('LOGIN_NOT_FOUND');
+    const o = { invId: paySeq++, tariff: t.id, days: t.days, sum: t.price,
+      desc: 'Доступ к сервису Квизоскоп: ' + t.title, email, login: lg, status:'new',
+      createdAt: Date.now(), paidAt:null, inviteCode:null, grantedLogin:null, note:'' };
+    payments.push(o); savePayments();
+    audit('pay_create', conn.ip, email, 'inv=' + o.invId + ' ' + t.id);
+    return { invId: o.invId, sum: o.sum, url: payUrl(o) };
+  }
+  if (op === 'pay-status'){
+    const o = payments.find(x => String(x.invId) === String(m.invId || ''));
+    if (!o) throw srvErr('NOT_FOUND');
+    if (String(o.email).toLowerCase() !== String(m.email || '').trim().toLowerCase()) throw srvErr('EMAIL_MISMATCH');
+    return { invId:o.invId, status:o.status, sum:o.sum, tariff:o.tariff, days:o.days, paidAt:o.paidAt, inviteCode:o.inviteCode, grantedLogin:o.grantedLogin };
+  }
+  if (op === 'pay-list'){
+    if (!ownerAdmin(conn)) throw srvErr('PERMISSION_DENIED');
+    return { enabled: payEnabled(), test: !!(payCfg && payCfg.test),
+      payments: payments.slice().sort((a,b) => (b.createdAt||0) - (a.createdAt||0)).slice(0,300) };
+  }
+  if (op === 'pay-mark-paid'){
+    const o2 = ownerAdmin(conn); if (!o2) throw srvErr('PERMISSION_DENIED');
+    const o = payments.find(x => String(x.invId) === String(m.invId || '')); if (!o) throw srvErr('NOT_FOUND');
+    provisionOrder(o, 'manual:' + o2.login);
+    return { status:o.status, inviteCode:o.inviteCode, grantedLogin:o.grantedLogin };
+  }
+  if (op === 'pay-refund'){
+    const o2 = ownerAdmin(conn); if (!o2) throw srvErr('PERMISSION_DENIED');
+    const o = payments.find(x => String(x.invId) === String(m.invId || '')); if (!o) throw srvErr('NOT_FOUND');
+    o.status = 'refunded'; o.note = String(m.note || '').slice(0,200); o.refundedAt = Date.now();
+    if (o.inviteCode){ const iv = invites.find(v => v.code === o.inviteCode); if (iv && !iv.usedBy) iv.revoked = true; saveInvites(); }
+    if (o.grantedLogin){ const a = findAdmin(o.grantedLogin); if (a && a.role !== 'owner'){ a.accessUntil = Date.now(); saveAdminsSync(); } }
+    savePayments(); audit('pay_refund', conn.ip, o2.login, 'inv=' + o.invId);
+    return {};
+  }
   if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
   if (op === 'login-guest'){
     if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
@@ -1062,6 +1163,27 @@ const httpServer = http.createServer((req, res) => {
     res.end(JSON.stringify({ ok: true, rooms: rooms.size, admins: admins.length, packs: Object.keys(getVal(['kviz','packs']) || {}).length, subs: submissions.length, time: Date.now() }));
     return;
   }
+  if (u.pathname === '/api/pay/result'){
+    if (req.method !== 'POST'){ res.writeHead(405); res.end('method'); return; }
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 65536) req.destroy(); });
+    req.on('end', () => {
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+      try {
+        const f = new URLSearchParams(body);
+        const outSum = f.get('OutSum') || '', invId = f.get('InvId') || '', sig = (f.get('SignatureValue') || '').toLowerCase();
+        if (!payEnabled() || !outSum || !invId || !sig){ res.writeHead(400); res.end('bad request'); return; }
+        if (paySignResult(outSum, invId).toLowerCase() !== sig){ audit('pay_badsign', ip, '-', 'inv=' + invId); res.writeHead(400); res.end('bad signature'); return; }
+        const o = payments.find(x => String(x.invId) === String(invId));
+        if (!o){ res.writeHead(404); res.end('no order'); return; }
+        if (Math.abs(Number(outSum) - Number(o.sum)) > 0.01){ audit('pay_badsum', ip, '-', 'inv=' + invId); res.writeHead(400); res.end('bad sum'); return; }
+        provisionOrder(o, 'robokassa');
+        res.writeHead(200, { 'Content-Type':'text/plain; charset=utf-8' });
+        res.end('OK' + invId);
+      } catch(e){ res.writeHead(500); res.end('error'); }
+    });
+    return;
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD'){ res.writeHead(405); res.end(); return; }
   let p;
   try { p = decodeURIComponent(u.pathname); } catch(e){ res.writeHead(400); res.end(); return; }
@@ -1152,6 +1274,10 @@ setInterval(() => {
   for (const [ip, a] of redeemAttempts) if (now > a.until + 60000) redeemAttempts.delete(ip);
   for (const [ip, a] of requestAttempts) if (now > a.until + 60000) requestAttempts.delete(ip);
   for (const [ip, a] of loginAttempts) if (now > a.until + 60000) loginAttempts.delete(ip);
+  for (const [ip, a] of payAttempts) if (now > a.until + 60000) payAttempts.delete(ip);
+  let payChanged = false;
+  payments.forEach(o => { if (o.status === 'new' && now - o.createdAt > DAY){ o.status = 'expired'; payChanged = true; } });
+  if (payChanged) savePayments();
   for (const [tk, rec] of tokens) if (rec.exp < now) tokens.delete(tk);
 
   let diag = tree.get('kviz');
@@ -1179,6 +1305,8 @@ loadGames();
 loadPacksSections();
 seedPacksAndSections();
 loadSubmissions();
+loadPayConfig();
+loadPayments();
 cliAdmins();
 function recordAllActive(){
 for (const pin of Array.from(rooms.keys())) recordGame(pin, Date.now());
