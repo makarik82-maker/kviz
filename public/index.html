@@ -118,6 +118,9 @@ button{font:inherit;color:inherit}
 .btn--big{padding:1rem 2rem;font-size:1.05rem;border-radius:16px}
 .btn--sm{padding:.45rem .8rem;font-size:.84rem;border-radius:10px}
 .btn--block{width:100%}
+.btn--demo{background:linear-gradient(135deg,#15803D,#166534);border-color:rgba(255,255,255,.25);box-shadow:0 10px 30px rgba(21,128,61,.35);color:#fff}
+.btn--demo:hover{box-shadow:0 14px 42px rgba(21,128,61,.5);filter:brightness(1.1)}
+.btn--demo:active{transform:scale(.97)}
 .card{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.03));border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.18);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .hint{color:var(--muted);font-size:.86rem;line-height:1.5}
 #app{position:relative;z-index:10;padding:96px 16px 56px;min-height:100dvh}
@@ -3164,7 +3167,7 @@ return '<div class="screen" style="max-width:860px">'
 + '<button class="role-card role-card--player in" style="--i:3" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📱</div><div class="rc-title">Я игрок</div><div class="rc-text">Войти по PIN или QR-коду</div></button></div>'
 + '<button class="lib-banner in" style="--i:4" type="button" data-action="go-packs">📚 Библиотека наборов вопросов · ' + total + ' наборов · ' + qs + ' вопросов</button>'
 + '<button class="create-banner in" style="--i:5" type="button" data-action="new-pack">✍ Создать свой набор вопросов и отправить на модерацию</button>'
-+ '<button class="btn btn--primary btn--big btn--block in" style="--i:6;margin-bottom:1rem" type="button" data-action="demo-game">🎲 Демо-игра — выберите набор из 5 случайных, до 5 игроков</button>'
++ '<button class="btn btn--demo btn--big btn--block in" style="--i:6;margin-bottom:1rem" type="button" data-action="demo-game">🎲 Демо-игра — выберите набор из 5 случайных, до 5 игроков</button>'
 + '<div class="net-row in" style="--i:6">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
 + '<p class="foot-note in" style="--i:7">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop@yandex.ru</p></div>';
 }
