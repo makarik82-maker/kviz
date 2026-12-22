@@ -553,6 +553,9 @@ html{scroll-behavior:auto}
 .flake,.bulb,.blob,.fs,.hero-suits span{animation:none!important}
 #snow{display:none}
 }
+.tariff-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;max-width:1040px;margin:1.15rem auto 0}
+.tariff-grid .pcard{height:100%}
+@media (max-width:900px){.tariff-grid{grid-template-columns:1fr;max-width:460px}}
 @media (max-width:1000px){
 .editor-grid{grid-template-columns:1fr}
 .qlist-wrap{position:static}
@@ -3258,7 +3261,7 @@ return '<div class="screen screen--wide"><h2 class="screen-title in" style="--i:
 + '<p class="screen-sub in" style="--i:0">Оплата картой через Robokassa · чек НПД приходит на e-mail автоматически · игроки всегда бесплатны</p>'
 + (payTest ? '<div class="net-row"><span class="chip chip--warn">🧪 Тестовый режим оплаты</span></div>' : '')
 + (!payEnabledFlag ? '<div class="card" style="padding:1rem;margin-bottom:1rem"><p class="hint" style="text-align:center">Онлайн-оплата подключается. Чтобы купить доступ сейчас, напишите на <a href="mailto:kvizoskop@yandex.ru">kvizoskop@yandex.ru</a> — выставим счёт и выдадим код доступа.</p></div>' : '')
-+ '<div class="pack-grid">' + cards + '</div>'
++ '<div class="tariff-grid">' + cards + '</div>'
 + '<div class="net-row in" style="--i:4"><button class="btn btn--ghost btn--sm" type="button" data-action="pay-check">🔎 Проверить оплату / получить код</button><button class="btn btn--ghost btn--sm" type="button" data-action="demo-game">🎲 Демо-игра</button><button class="btn btn--ghost btn--sm" type="button" data-action="back-home">← На главную</button></div>'
 + '<p class="foot-note">Оплачивая, вы принимаете <a href="/offer.html" target="_blank">оферту</a>, <a href="/privacy.html" target="_blank">политику ПДн</a> и <a href="/refund.html" target="_blank">условия возврата</a>. Услуги оказывает самозанятый, НДС не облагается.</p></div>';
 }
