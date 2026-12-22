@@ -3307,6 +3307,31 @@ ok: r.inviteCode ? 'Копировать код' : 'Закрыть', cb: r.invit
 } catch(e){ toast(fbErrText(e), 'err'); }
 }});
 }
+function guardModalAutofill(){
+const md = byId('modal');
+if (!md || md.hidden) return;
+const isSensitive = el => el.type === 'password' || /пароль|логин|имя для отображения/i.test(el.placeholder || '');
+const wipe = () => md.querySelectorAll('input').forEach(el => { if (isSensitive(el)) el.value = ''; });
+md.querySelectorAll('input').forEach(el => {
+if (el.type === 'password') el.setAttribute('autocomplete', 'new-password');
+else if (!el.getAttribute('autocomplete')) el.setAttribute('autocomplete', 'off');
+el.setAttribute('data-lpignore', 'true');
+if (!el.value && !el.readOnly){
+el.setAttribute('readonly', 'readonly');
+const un = () => el.removeAttribute('readonly');
+el.addEventListener('focus', un, {once:true});
+el.addEventListener('pointerdown', un, {once:true});
+setTimeout(un, 500);
+}
+});
+wipe();
+[80, 200, 450].forEach(t => setTimeout(wipe, t));
+}
+function setupModalAutofillGuard(){
+const md = byId('modal');
+if (!md || !window.MutationObserver) return;
+new MutationObserver(() => { if (!md.hidden) guardModalAutofill(); }).observe(md, { attributes:true, attributeFilter:['hidden'] });
+}
 function cookieBanner(){
 if (store.get('kviz:cookieOk') === '1') return;
 const d = document.createElement('div');
@@ -3362,8 +3387,7 @@ return '<div class="screen screen--narrow" style="max-width:470px">'
 + '</form>'
 + '<div class="in" style="--i:1;margin-top:1.2rem;display:flex;flex-direction:column;gap:10px">'
 + '<button class="btn btn--ghost btn--big btn--block" type="button" data-action="invite-open">🎟 Активировать приглашение</button>'
-+ '<button class="btn btn--ghost btn--big btn--block" type="button" data-action="request-check">🔎 Проверить заявку</button>'
-+ '<button class="btn btn--primary btn--big btn--block" type="button" data-action="request-open">📨 Запросить доступ</button></div>'
++ '<button class="btn btn--primary btn--big btn--block" type="button" data-action="go-pricing">💳 Тарифы и оплата</button></div>'
 + '<p class="hint in" style="--i:2;text-align:center;margin-top:.6rem">Игрокам пароль не нужен — они входят по PIN или QR-коду с экрана ведущего.</p></div>';
 }
 function tplSetup(){
@@ -4377,6 +4401,7 @@ try { history.replaceState({kvizNav:1}, ''); } catch(e){}
 render(true);
 updateNetStatus();
 cookieBanner();
+setupModalAutofillGuard();
 initMotionGuard();
 const pq = new URLSearchParams(location.search);
 if (pq.get('pay') && role === 'none') {
