@@ -338,6 +338,13 @@ function subView(s, withPack){
 /* ---------- Платежи Robokassa ---------- */
 let payCfg = null, payments = [], paySeq = 1000;
 const payAttempts = new Map();
+const payLookup = new Map();
+function payLookupAllowed(ip){
+const now = Date.now(), a = payLookup.get(ip);
+if (!a || now > a.until){ payLookup.set(ip, { n:1, until: now + 600000 }); return true; }
+if (a.n >= 10) return false;
+a.n++; return true;
+}
 const TARIFFS = [
 { id:'start', title:'Старт · 7 дней', days:7, price:490, note:'Один ведущий, все наборы, до 24 игроков в комнате' },
 { id:'month', title:'Месяц · 30 дней', days:30, price:990, note:'Все наборы, авторежим, командный режим, статистика' },
@@ -985,10 +992,22 @@ async function handleOp(conn, m){
     audit('pay_create', conn.ip, email, 'inv=' + o.invId + ' ' + t.id);
     return { invId: o.invId, sum: o.sum, url: payUrl(o) };
   }
-  if (op === 'pay-status'){
-    const o = payments.find(x => String(x.invId) === String(m.invId || ''));
-    if (!o) throw srvErr('NOT_FOUND');
-    if (String(o.email).toLowerCase() !== String(m.email || '').trim().toLowerCase()) throw srvErr('EMAIL_MISMATCH');
+    if (op === 'pay-status'){
+    if (!payLookupAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
+    const em = String(m.email || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) throw srvErr('BAD_EMAIL');
+    const id = String(m.invId || '').trim();
+    let o = null;
+    if (id){
+      o = payments.find(x => String(x.invId) === id);
+      if (!o) throw srvErr('NOT_FOUND');
+      if (String(o.email).toLowerCase() !== em) throw srvErr('EMAIL_MISMATCH');
+    } else {
+      const mine = payments.filter(x => String(x.email).toLowerCase() === em);
+      if (!mine.length) throw srvErr('NOT_FOUND');
+      o = mine.filter(x => x.status === 'paid').sort((a,b) => (b.paidAt||0) - (a.paidAt||0))[0]
+          || mine.sort((a,b) => (b.createdAt||0) - (a.createdAt||0))[0];
+    }
     return { invId:o.invId, status:o.status, sum:o.sum, tariff:o.tariff, days:o.days, paidAt:o.paidAt, inviteCode:o.inviteCode, grantedLogin:o.grantedLogin };
   }
   if (op === 'pay-list'){
@@ -1303,6 +1322,7 @@ setInterval(() => {
   for (const [ip, a] of requestAttempts) if (now > a.until + 60000) requestAttempts.delete(ip);
   for (const [ip, a] of loginAttempts) if (now > a.until + 60000) loginAttempts.delete(ip);
   for (const [ip, a] of payAttempts) if (now > a.until + 60000) payAttempts.delete(ip);
+  for (const [ip, a] of payLookup) if (now > a.until + 60000) payLookup.delete(ip);
   let payChanged = false;
   payments.forEach(o => { if (o.status === 'new' && now - o.createdAt > DAY){ o.status = 'expired'; payChanged = true; } });
   if (payChanged) savePayments();
