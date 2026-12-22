@@ -11,7 +11,7 @@ const js = "var q=new URLSearchParams(location.search);"
 + "var t='/?pay=" + kind + "'+(inv?('&inv='+encodeURIComponent(inv)):'');"
 + "document.getElementById('go').href=t;"
 + "setTimeout(function(){location.href=t;},4000);";
-return '<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8">'
+return '<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><meta name="robots" content="noindex,follow">'
 + '<meta name="viewport" content="width=device-width,initial-scale=1">'
 + '<title>' + title + ' — Квизоскоп</title><style>' + CSS + '</style></head><body>'
 + '<div class="card"><div class="ico">' + ico + '</div><h1>' + title + '</h1>'
