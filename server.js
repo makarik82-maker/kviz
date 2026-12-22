@@ -964,7 +964,7 @@ async function handleOp(conn, m){
     const token = crypto.randomBytes(24).toString('hex');
     const exp = Date.now() + GUEST_TTL;
     tokens.set(token, { exp, guestId: gid, demo: true });
-    conn.tokenExp = exp; conn.role = 'guest'; conn.guestId = gid; conn.mediaCount = 0; conn.mediaBytes = 0;
+    conn.tokenExp = exp; conn.role = 'guest'; conn.guestId = gid; conn.demo = true; conn.mediaCount = 0; conn.mediaBytes = 0;
     audit('demo_login', conn.ip, gid);
     return { token, expiresAt: exp, admin: { login: 'demo', name: 'Демо-ведущий', role: 'guest' } };
   }
