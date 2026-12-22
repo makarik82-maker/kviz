@@ -2386,16 +2386,9 @@ if (!KvizAuth.isHost()) {
 try { await KvizAuth.demoLogin(); }
 catch(e){ toast('Не удалось запустить демо: ' + (e.code || e), 'err'); return; }
 }
-subscribeServerPacks();
-let packs = allPacks().filter(p => p.questions && p.questions.length);
-if (fbDb) {
-try {
-const s = await withTimeout(fbDb.ref('kviz/packs').get(), 8000);
-const v = s.val() || {};
-const srv = Object.keys(v).map(k => v[k]).filter(p => p && p.questions && p.questions.length);
-if (srv.length) packs = srv;
-} catch(e){}
-}
+let packs = [];
+try { const r = await KvizAuth.pub('demo-pool', {}); packs = (r.packs || []).filter(p => p && p.questions && p.questions.length); } catch(e){}
+if (!packs.length) packs = allPacks().filter(p => p.questions && p.questions.length);
 demoPool = shuffleArr(packs).slice(0, 5);
 if (!demoPool.length) { toast('Нет наборов для демо-игры', 'err'); return; }
 demoActive = true;
