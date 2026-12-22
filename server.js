@@ -615,6 +615,7 @@ function allowed(conn, op, parts, value){
   if (parts[0] !== 'kviz') return false;
   if (host){
     if (guest){
+      if (conn.demo && (section === 'packs' || section === 'sections')) return false;
       if (section === 'bgm') return false;
       if (section === 'packs' || section === 'sections') return op === 'get' || op === 'sub';
       if (section === 'media' && op === 'set'){
@@ -674,7 +675,7 @@ async function handleOp(conn, m){
     if (!rec || rec.exp < Date.now()) throw srvErr('BAD_TOKEN');
     if (rec.guestId){
       if (!rec.demo && siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
-      conn.tokenExp = rec.exp; conn.role = 'guest'; conn.guestId = rec.guestId;
+      conn.tokenExp = rec.exp; conn.role = 'guest'; conn.guestId = rec.guestId; conn.demo = !!rec.demo;
       return { expiresAt: rec.exp, admin: { login: 'guest', name: 'Гостевой ведущий', role: 'guest' } };
     }
     reloadAdminsIfChanged();
@@ -1010,6 +1011,14 @@ async function handleOp(conn, m){
     savePayments(); audit('pay_refund', conn.ip, o2.login, 'inv=' + o.invId);
     return {};
   }
+  if (op === 'demo-pool'){
+    if (!conn.demo) throw srvErr('PERMISSION_DENIED');
+    if (!guestAllowed(conn.ip)) throw srvErr('RATE_LIMITED');
+    const all = getVal(['kviz','packs']) || {};
+    const ids = Object.keys(all).filter(k => all[k] && Array.isArray(all[k].questions) && all[k].questions.length);
+    for (let i = ids.length - 1; i > 0; i--){ const j = Math.floor(Math.random()*(i+1)); const t = ids[i]; ids[i] = ids[j]; ids[j] = t; }
+    return { packs: ids.slice(0,5).map(k => all[k]) };
+  }
   if (op === 'pubinfo') return { accessMode: siteConfig.accessMode };
   if (op === 'login-guest'){
     if (siteConfig.accessMode !== 'open') throw srvErr('MODE_CLOSED');
@@ -1072,6 +1081,7 @@ async function handleOp(conn, m){
     if (!allowed(conn, 'set', parts, m.value)) throw srvErr('PERMISSION_DENIED');
     if (parts[1] === 'rooms' && parts[3] === 'state'){
       const pin = parts[2];
+      if (conn.demo && m.value && m.value.players && Object.keys(m.value.players).length > 5) throw srvErr('SERVER_BUSY');
       const g = activeGuest(conn);
       if (g){
         const owner = guestRooms.get(pin);
