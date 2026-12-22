@@ -928,7 +928,7 @@ if (/note_required/i.test(code)) return 'Укажите комментарий �
 if (/media_quota|media_too_big|bad_media/i.test(code)) return 'Лимит медиа: до 10 файлов / 20 МБ в час, файл до 4 МБ.';
 if (/quota/i.test(code)) return 'Лимит гостевых медиа исчерпан (15 файлов / 30 МБ).';
 if (/mode/i.test(code)) return 'Сайт закрыт для гостевых игр — нужен вход администратора.';
-if (/not_found/i.test(code)) return 'Не найдено: проверьте номер заявки или PIN.';
+if (/not_found/i.test(code)) return 'Не найдено. Проверьте e-mail, номер заказа или PIN. Если оплата была только что — подождите минуту и попробуйте еще раз.';
 if (/access_expired/i.test(code)) return 'Срок доступа истёк. Продлите его в разделе «Тарифы и оплата».';
 if (/pay_disabled/i.test(code)) return 'Оплата временно недоступна. Напишите на kvizoskop@yandex.ru';
 if (/consent_required/i.test(code)) return 'Необходимо согласие на обработку персональных данных.';
@@ -3257,15 +3257,25 @@ location.href = r.url;
 }});
 }
 function payCheckModal(inv){
-openModal({ title:'Проверить оплату', html:'<input class="input" id="pcInv" placeholder="Номер заказа" value="' + esc(inv || store.get(K_PAYINV) || '') + '"><input class="input" id="pcEmail" placeholder="E-mail, указанный при оплате" style="margin-top:8px" value="' + esc(store.get(K_PAYEMAIL) || '') + '">', ok:'Проверить', cb:async () => {
-try {
+openModal({ title:'Проверить оплату', wide:true,
+html:'<p class="hint" style="margin-bottom:.6rem">Номер заказа можно не указывать — достаточно e-mail, на который оформляли оплату.</p>'
++ '<input class="input" id="pcEmail" type="email" placeholder="E-mail, указанный при оплате" value="' + esc(store.get(K_PAYEMAIL) || '') + '">'
++ '<input class="input" id="pcInv" placeholder="Номер заказа (необязательно)" style="margin-top:8px" value="' + esc(inv || store.get(K_PAYINV) || '') + '">',
+ok:'Проверить', cb:async () => {
 const em = byId('pcEmail').value.trim();
+if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { toast('Укажите корректный e-mail', 'err'); return; }
+try {
 const r = await KvizAuth.pub('pay-status', { invId: byId('pcInv').value.trim(), email: em });
 store.set(K_PAYEMAIL, em); store.set(K_PAYINV, String(r.invId));
-if (r.status !== 'paid'){ openModal({ title:'Заказ №' + r.invId, text:'Статус: ' + (r.status === 'new' ? 'ожидает оплаты' : 'отменён или возвращён') + '. Если оплата прошла — подождите минуту и проверьте снова.', ok:'Закрыть' }); return; }
+if (r.status !== 'paid'){
+openModal({ title:'Заказ №' + r.invId, text:'Статус: ' + (r.status === 'new' ? 'ожидает оплаты' : 'отменён или возвращён') + '. Если оплата прошла — подождите минуту и проверьте снова. Вопросы: kvizoskop@yandex.ru', ok:'Закрыть' });
+return;
+}
 openModal({ title:'✅ Оплата получена', wide:true,
-html: r.grantedLogin ? '<p>Доступ продлён для аккаунта <b>' + esc(r.grantedLogin) + '</b> на ' + r.days + ' дней. Войдите в раздел ведущего.</p>'
-: '<p>Ваш код доступа (одноразовый, активируйте в течение 7 дней):</p><pre class="diag-rules">' + esc(r.inviteCode || '') + '</pre><p class="hint">Главная → «Я ведущий» → «Активировать приглашение».</p>',
+html:'<p class="hint">Заказ №' + r.invId + ' · ' + r.sum + ' ₽ · ' + r.days + ' дней доступа</p>'
++ (r.grantedLogin
+? '<p>Доступ продлён для аккаунта <b>' + esc(r.grantedLogin) + '</b>. Войдите в раздел ведущего.</p>'
+: '<p>Ваш код доступа (одноразовый, активируйте в течение 7 дней):</p><pre class="diag-rules">' + esc(r.inviteCode || '') + '</pre><p class="hint">Главная → «Я ведущий» → «Активировать приглашение».</p>'),
 ok: r.inviteCode ? 'Копировать код' : 'Закрыть', cb: r.inviteCode ? () => copyText(r.inviteCode, 'Код скопирован') : null });
 } catch(e){ toast(fbErrText(e), 'err'); }
 }});
