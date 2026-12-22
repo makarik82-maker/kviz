@@ -166,7 +166,8 @@ ${REQ}
 
 fs.mkdirSync(OUT, { recursive: true });
 Object.keys(pages).forEach(f => {
-  fs.writeFileSync(path.join(OUT, f), page(pages[f][0], pages[f][1]), 'utf8');
+  const html = page(pages[f][0], pages[f][1]).replace('</title>', '</title><link rel="canonical" href="https://kvizoskop.ru/' + f + '">');
+  fs.writeFileSync(path.join(OUT, f), html, 'utf8');
   console.log('создано: public/' + f);
 });
 if (R.inn === 'УКАЖИТЕ_ИНН') console.log('\n⚠ ВНИМАНИЕ: впишите свой ИНН в tools/make-legal.js и запустите скрипт повторно.');
