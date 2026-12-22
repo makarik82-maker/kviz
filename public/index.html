@@ -36,7 +36,7 @@ ym(115224013, 'init', { clickmap:true, webvisor:true, accurateTrackBounce:true, 
 --line:rgba(185,199,216,.22);
 --text:#F5F8FC;--muted:#A9B8CA;
 --red:#E30613;--red2:#A8000E;--navy:#0B2D5B;--blue:#2E7CD6;--ice:#8FB8E8;--silver:#C9D6E2;--gold:#F2C14E;
---ok:#8FB8E8;--warn:#F2C14E;--bad:#E30613;--info:#2E7CD6;
+--ok:#22C55E;--ok2:#15803D;--warn:#F2C14E;--bad:#E30613;--info:#2E7CD6;
 --r:20px;--shadow:0 20px 60px rgba(3,10,20,.6);
 --disp:'Unbounded',system-ui,sans-serif;--body:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
 }
@@ -103,7 +103,7 @@ button{font:inherit;color:inherit}
 .chip--vio{background:rgba(46,124,214,.16);border-color:rgba(46,124,214,.5);color:#CFE3F8}
 .chip--pin{cursor:pointer;transition:.18s;color:var(--text)}
 .chip--pin:hover{border-color:var(--ice);box-shadow:0 0 16px rgba(143,184,232,.3)}
-.chip--ok{background:rgba(143,184,232,.14);border-color:rgba(143,184,232,.5);color:#DCEBFA}
+.chip--ok{background:rgba(34,197,94,.15);border-color:rgba(34,197,94,.5);color:#D7F7E3}
 .chip--warn{background:rgba(242,193,78,.12);border-color:rgba(242,193,78,.45);color:#FFE9B8}
 .chip--fest{background:rgba(242,193,78,.12);border-color:rgba(242,193,78,.45);color:#FFE9B8}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;font-weight:700;border:1px solid transparent;border-radius:14px;padding:.8rem 1.4rem;cursor:pointer;background:var(--surface2);transition:transform .18s,box-shadow .18s,filter .18s,background .18s;user-select:none}
@@ -138,7 +138,7 @@ h2.qtext{font-size:clamp(1.25rem,3vw,2rem);font-weight:800;text-align:center;lin
 .hero{text-align:center;padding:1vh 0 .7rem}
 .hero-title{font-family:var(--disp);font-weight:900;font-size:clamp(2.4rem,9.5vw,5.2rem);letter-spacing:.04em;background:linear-gradient(92deg,#F5F8FC 0%,var(--ice) 45%,var(--red) 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 34px rgba(227,6,19,.3))}
 .hero-tag{color:var(--muted);max-width:860px;margin:.5rem auto 0;font-size:clamp(.85rem,2.2vw,1.02rem);line-height:1.5;white-space:nowrap}
-@media (max-width:700px){.hero-tag{white-space:normal}}
+@media (max-width:900px){.hero-tag{white-space:normal}}
 .hero-suits{display:flex;justify-content:center;gap:18px;font-size:1.4rem;margin-top:.5rem}
 .hero-suits span{animation:floaty 5s ease-in-out infinite alternate;text-shadow:0 0 18px currentColor}
 .hero-suits span:nth-child(1){color:var(--red)}.hero-suits span:nth-child(2){color:var(--blue);animation-delay:-1.2s}
@@ -227,7 +227,7 @@ input[type=range]{flex:1;accent-color:var(--red);height:6px;cursor:pointer}
 .pcard-meta{color:var(--muted);font-size:.8rem;margin-top:.25rem;display:flex;gap:.4rem;flex-wrap:wrap}
 .pcard-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
 .badge{display:inline-flex;align-items:center;gap:.25rem;font-size:.68rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em;padding:.18rem .45rem;border-radius:7px;background:rgba(143,184,232,.14);color:var(--ice);border:1px solid rgba(143,184,232,.35);font-family:var(--body)}
-.badge--ok{background:rgba(143,184,232,.16);color:#DCEBFA;border-color:rgba(143,184,232,.45)}
+.badge--ok{background:rgba(34,197,94,.16);color:#D7F7E3;border-color:rgba(34,197,94,.45)}
 .badge--warn{background:rgba(242,193,78,.14);color:#FFE9B8;border-color:rgba(242,193,78,.4)}
 .badge--vio{background:rgba(46,124,214,.16);color:#CFE3F8;border-color:rgba(46,124,214,.45)}
 .badge--mag{background:rgba(227,6,19,.14);color:#FFC9CC;border-color:rgba(227,6,19,.45)}
@@ -526,6 +526,22 @@ button.opt:active{transform:scale(.97)}
 .modal-text a{color:var(--ice)}
 .cookie-bar{position:fixed;left:0;right:0;bottom:0;z-index:94;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:.8rem 1rem;background:rgba(7,21,40,.97);border-top:1px solid var(--line);font-size:.85rem;color:var(--muted)}
 .cookie-bar a{color:var(--ice)}
+.duo-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:.2rem 0 .7rem}
+.btn--lib{background:rgba(242,193,78,.13);border-color:rgba(242,193,78,.45);color:#FFE9B8}
+.btn--lib:hover{background:rgba(242,193,78,.22);border-color:var(--gold);color:#FFF4D6;box-shadow:0 12px 32px rgba(242,193,78,.22)}
+.btn--pay{background:rgba(46,124,214,.15);border-color:rgba(46,124,214,.5);color:#CFE3F8}
+.btn--pay:hover{background:rgba(46,124,214,.26);border-color:var(--blue);color:#E6F1FC;box-shadow:0 12px 32px rgba(46,124,214,.24)}
+.link-cta{display:block;width:100%;text-align:center;background:none;border:0;color:var(--muted);font-weight:700;font-size:.92rem;padding:.7rem;cursor:pointer;border-radius:12px;transition:.18s}
+.link-cta:hover{color:var(--gold);background:rgba(242,193,78,.08)}
+.link-cta:active{transform:scale(.99)}
+body.anim-paused .flake,body.anim-paused .bulb,body.anim-paused .blob,body.anim-paused .fs,body.anim-paused .hero-suits span{animation-play-state:paused}
+@media (max-width:860px){.duo-row{grid-template-columns:1fr}}
+@media (prefers-reduced-motion: reduce){
+*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+html{scroll-behavior:auto}
+.flake,.bulb,.blob,.fs,.hero-suits span{animation:none!important}
+#snow{display:none}
+}
 @media (max-width:1000px){
 .editor-grid{grid-template-columns:1fr}
 .qlist-wrap{position:static}
@@ -3288,9 +3304,16 @@ d.innerHTML = '<span>Мы используем cookies и Яндекс.Метр�
 d.querySelector('button').addEventListener('click', () => { store.set('kviz:cookieOk','1'); d.remove(); });
 document.body.appendChild(d);
 }
+function initMotionGuard(){
+const apply = () => document.body.classList.toggle('anim-paused', document.hidden);
+document.addEventListener('visibilitychange', apply);
+apply();
+}
 function tplLanding(){
-const total = allPacks().length;
-const qs = allPacks().reduce((s,p) => s + packTotal(p), 0);
+const packs = allPacks();
+const total = packs.length;
+const qs = packs.reduce((s,p) => s + packTotal(p), 0);
+const pl = (n,a,b,c) => { const x = Math.abs(n)%100, y = x%10; if (x>10&&x<20) return c; if (y>1&&y<5) return b; if (y===1) return a; return c; };
 const hostBadge = hostUnlocked ? '<span class="badge badge--ok">доступ открыт</span>' : (KVIZ_OPEN ? '<span class="badge badge--ok">открытый режим</span>' : '<span class="badge badge--warn">по паролю</span>');
 return '<div class="screen" style="max-width:860px">'
 + '<div class="hero in" style="--i:0"><h1 class="hero-title">КВИЗОСКОП</h1>'
@@ -3303,12 +3326,13 @@ return '<div class="screen" style="max-width:860px">'
 + '<div class="roles">'
 + '<button class="role-card role-card--host in" style="--i:2" data-action="go-host" type="button"><span class="rc-arrow">→</span><div class="rc-icon">🎤</div><div class="rc-title">Я ведущий ' + hostBadge + '</div><div class="rc-text">Создать комнату и управлять игрой</div></button>'
 + '<button class="role-card role-card--player in" style="--i:3" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📱</div><div class="rc-title">Я игрок</div><div class="rc-text">Войти по PIN или QR-коду</div></button></div>'
-+ '<button class="lib-banner in" style="--i:4" type="button" data-action="go-packs">📚 Библиотека наборов вопросов · ' + total + ' наборов · ' + qs + ' вопросов</button>'
-+ '<button class="create-banner in" style="--i:5" type="button" data-action="new-pack">✍ Создать свой набор вопросов и отправить на модерацию</button>'
-+ '<button class="btn btn--ghost btn--big btn--block in" style="--i:6;margin-bottom:.6rem" type="button" data-action="go-pricing">💳 Тарифы и оплата доступа</button>'
-+ '<button class="btn btn--demo btn--big btn--block in" style="--i:6;margin-bottom:1rem" type="button" data-action="demo-game">🎲 Демо-игра — выберите набор из 5 случайных, до 5 игроков</button>'
-+ '<div class="net-row in" style="--i:6">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
-+ '<p class="foot-note">© 2026 Квизоскоп · Сервер и данные в России · kvizoskop@yandex.ru</p>'
++ '<div class="duo-row in" style="--i:4">'
++ '<button class="btn btn--lib btn--big" type="button" data-action="go-packs">📚 Библиотека · ' + total + ' ' + pl(total,'набор','набора','наборов') + '</button>'
++ '<button class="btn btn--pay btn--big" type="button" data-action="go-pricing">💳 Тарифы и оплата</button></div>'
++ '<button class="btn btn--demo btn--big btn--block in" style="--i:5;margin-bottom:.3rem" type="button" data-action="demo-game">🎲 Демо-игра — 5 случайных наборов, до 5 игроков</button>'
++ '<button class="link-cta in" style="--i:6" type="button" data-action="new-pack">✍ Создать свой набор вопросов и отправить на модерацию</button>'
++ '<div class="net-row in" style="--i:7">' + netStatusHTML() + (KVIZ_OPEN ? '<button class="btn btn--ghost btn--sm" type="button" data-action="go-host-admin">🔑 Вход админа</button>' : '') + '</div>'
++ '<p class="foot-note in" style="--i:8">© 2026 Квизоскоп · ' + qs + ' ' + pl(qs,'вопрос','вопроса','вопросов') + ' с фактами · Сервер и данные в России · kvizoskop@yandex.ru</p>'
 + '<p class="foot-note"><a href="/offer.html" target="_blank">Оферта</a> · <a href="/privacy.html" target="_blank">Политика ПДн</a> · <a href="/consent.html" target="_blank">Согласие</a> · <a href="/refund.html" target="_blank">Возврат</a> · <a href="/contacts.html" target="_blank">Контакты</a></p></div>';
 }
 function tplHostLogin(){
@@ -4342,6 +4366,7 @@ try { history.replaceState({kvizNav:1}, ''); } catch(e){}
 render(true);
 updateNetStatus();
 cookieBanner();
+initMotionGuard();
 const pq = new URLSearchParams(location.search);
 if (pq.get('pay') && role === 'none') {
 uiScreen = 'pricing';
