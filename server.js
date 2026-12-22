@@ -491,7 +491,8 @@ function notify(changedParts){
   for (const [p, conns] of valueSubs){
     if (p === changed || changed.startsWith(p + '/') || p.startsWith(changed + '/')){
       const v = getVal(parsePath(p));
-      for (const c of conns) send(c, { ev: 'value', path: p, value: v });
+      const isPacks = p === 'kviz/packs' || p.startsWith('kviz/packs/');
+      for (const c of conns) send(c, { ev: 'value', path: p, value: (isPacks && !isHostConn(c)) ? stripPacksValue(v) : v });
     }
   }
 }
@@ -504,6 +505,13 @@ if (!pack || !Array.isArray(pack.questions)) return pack;
 pack.questions = pack.questions.map(q => { const c = Object.assign({}, q); delete c.correct; delete c.fact; return c; });
 if (pack.final) { const f = Object.assign({}, pack.final); delete f.correct; delete f.fact; pack.final = f; }
 return pack;
+}
+function stripPacksValue(v){
+if (!v || typeof v !== 'object') return v;
+if (Array.isArray(v.questions)) return stripPackSecrets(Object.assign({}, v, { questions: v.questions.slice() }));
+const o = {};
+for (const k of Object.keys(v)) o[k] = stripPacksValue(v[k]);
+return o;
 }
 const mediaTs = new Map();
 function mediaFile(id){ return path.join(MEDIA_DIR, id + '.json'); }
@@ -1036,7 +1044,9 @@ async function handleOp(conn, m){
     if (!allowed(conn, 'sub', parts)) throw srvErr('PERMISSION_DENIED');
     if (event === 'value'){
       addSub(valueSubs, pStr, conn); conn.vSubs.add(pStr);
-      send(conn, { ev: 'value', path: pStr, value: getVal(parts) });
+      let v0 = getVal(parts);
+      if (parts[1] === 'packs' && !isHostConn(conn)) v0 = stripPacksValue(v0);
+      send(conn, { ev: 'value', path: pStr, value: v0 });
     } else {
       addSub(childSubs, pStr, conn); conn.cSubs.add(pStr);
       let node = tree;
@@ -1055,6 +1065,7 @@ async function handleOp(conn, m){
     if (!allowed(conn, 'get', parts)) throw srvErr('PERMISSION_DENIED');
     let v = getVal(parts);
     if (v === null && parts[1] === 'media' && parts.length === 3) v = await loadMedia(parts[2]);
+    if (parts[1] === 'packs' && !isHostConn(conn)) v = stripPacksValue(v);
     return { value: v, exists: v !== null };
   }
   if (op === 'set'){
