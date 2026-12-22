@@ -515,7 +515,17 @@ button.opt:active{transform:scale(.97)}
 .team-card.full{opacity:.45;cursor:not-allowed}
 .team-emoji{font-size:2rem}
 .team-name{font-weight:800;margin:.3rem 0}
-@media (max-width:860px){.steps-strip{grid-template-columns:1fr}.step-card:not(:last-child)::after{content:'⌄';right:auto;left:50%;top:auto;bottom:-16px;transform:translateX(-50%)}}
+.sc-short{display:none}
+@media (max-width:860px){
+.steps-strip{grid-template-columns:repeat(3,1fr);gap:14px;margin:.7rem 0 .5rem}
+.step-card{flex-direction:column;gap:.2rem;padding:.75rem .3rem .55rem;border-radius:14px;min-width:0}
+.step-card .sc-num{position:static;width:18px;height:18px;font-size:.6rem;margin-bottom:.1rem}
+.step-card .sc-ico{font-size:1.4rem;line-height:1.1}
+.step-card .sc-txt{font-size:.66rem;line-height:1.2;font-weight:700;text-align:center;letter-spacing:0}
+.step-card .sc-full{display:none}
+.step-card .sc-short{display:block}
+.step-card:not(:last-child)::after{content:'›';right:-10px;left:auto;top:50%;bottom:auto;transform:translateY(-50%);font-size:1rem;line-height:1;color:var(--ice);opacity:.8}
+}
 .team-lobby{border:1px solid var(--line);border-radius:14px;padding:.7rem .8rem;margin-bottom:.6rem;background:var(--surface)}
 .team-lobby-head{display:flex;align-items:center;gap:.5rem;margin-bottom:.5rem;flex-wrap:wrap}
 .team-lobby-head .team-emoji{font-size:1.3rem}
@@ -3321,9 +3331,9 @@ return '<div class="screen" style="max-width:860px">'
 + '<p class="hero-tag">Онлайн-викторина для компании и друзей — без установок и регистраций.</p>'
 + '<div class="hero-suits" aria-hidden="true"><span>▲</span><span>◆</span><span>●</span><span>■</span></div></div>'
 + '<div class="steps-strip in" style="--i:1">'
-+ '<div class="step-card"><span class="sc-num">1</span><span class="sc-ico">💻</span><span class="sc-txt">Ведущий создаёт комнату</span></div>'
-+ '<div class="step-card"><span class="sc-num">2</span><span class="sc-ico">📱</span><span class="sc-txt">Игроки сканируют QR-код</span></div>'
-+ '<div class="step-card"><span class="sc-num">3</span><span class="sc-ico">💡</span><span class="sc-txt">Отвечайте и читайте факты</span></div></div>'
++ '<div class="step-card"><span class="sc-num">1</span><span class="sc-ico">💻</span><span class="sc-txt"><span class="sc-full">Ведущий создаёт комнату</span><span class="sc-short">Создаёт комнату</span></span></div>'
++ '<div class="step-card"><span class="sc-num">2</span><span class="sc-ico">📱</span><span class="sc-txt"><span class="sc-full">Игроки сканируют QR-код</span><span class="sc-short">Сканируют QR</span></span></div>'
++ '<div class="step-card"><span class="sc-num">3</span><span class="sc-ico">💡</span><span class="sc-txt"><span class="sc-full">Отвечайте и читайте факты</span><span class="sc-short">Читают факты</span></span></div></div>'
 + '<div class="roles">'
 + '<button class="role-card role-card--host in" style="--i:2" data-action="go-host" type="button"><span class="rc-arrow">→</span><div class="rc-icon">🎤</div><div class="rc-title">Я ведущий ' + hostBadge + '</div><div class="rc-text">Создать комнату и управлять игрой</div></button>'
 + '<button class="role-card role-card--player in" style="--i:3" data-action="go-player" type="button"><span class="rc-arrow">→</span><div class="rc-icon">📱</div><div class="rc-title">Я игрок</div><div class="rc-text">Войти по PIN или QR-коду</div></button></div>'
