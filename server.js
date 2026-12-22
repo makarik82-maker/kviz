@@ -1006,7 +1006,14 @@ async function handleOp(conn, m){
     const o2 = ownerAdmin(conn); if (!o2) throw srvErr('PERMISSION_DENIED');
     const o = payments.find(x => String(x.invId) === String(m.invId || '')); if (!o) throw srvErr('NOT_FOUND');
     o.status = 'refunded'; o.note = String(m.note || '').slice(0,200); o.refundedAt = Date.now();
-    if (o.inviteCode){ const iv = invites.find(v => v.code === o.inviteCode); if (iv && !iv.usedBy) iv.revoked = true; saveInvites(); }
+    if (o.inviteCode){
+    const iv = invites.find(v => v.code === o.inviteCode);
+    if (iv){
+    if (!iv.usedBy) iv.revoked = true;
+    else { const ua = findAdmin(iv.usedBy); if (ua && ua.role !== 'owner'){ ua.accessUntil = Date.now(); saveAdminsSync(); } }
+    saveInvites();
+  }
+  }
     if (o.grantedLogin){ const a = findAdmin(o.grantedLogin); if (a && a.role !== 'owner'){ a.accessUntil = Date.now(); saveAdminsSync(); } }
     savePayments(); audit('pay_refund', conn.ip, o2.login, 'inv=' + o.invId);
     return {};
