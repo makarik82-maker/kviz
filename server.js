@@ -34,7 +34,7 @@ const PAY_CONFIG_FILE = path.join(DATA_DIR, 'pay-config.json');
 const PAYMENTS_FILE = path.join(DATA_DIR, 'payments.json');
 
 const TOKEN_TTL = 24 * 3600 * 1000;
-const ROOM_GRACE = 120 * 1000;
+const ROOM_GRACE = 300 * 1000;
 const MAX_ROOMS = 50;
 const MAX_QUEUE = 200;
 const MAX_MSG = 16 * 1024 * 1024;
