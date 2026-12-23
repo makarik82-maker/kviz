@@ -521,21 +521,35 @@ for (const k of Object.keys(v)) o[k] = stripPacksValue(v[k]);
 return o;
 }
 const mediaTs = new Map();
+const mediaBytes = new Map();
+const MEDIA_CACHE_BYTES = 64 * 1024 * 1024, MEDIA_CACHE_ITEMS = 24;
+function trimMediaCache(){
+let total = 0;
+for (const v of mediaBytes.values()) total += v;
+while (mediaTs.size > MEDIA_CACHE_ITEMS || total > MEDIA_CACHE_BYTES){
+let oldest = null, ot = Infinity;
+for (const [k, t] of mediaTs) if (t < ot && mediaOwner.get(k) !== 'a'){ ot = t; oldest = k; }
+if (!oldest){ for (const [k, t] of mediaTs) if (t < ot){ ot = t; oldest = k; } }
+if (!oldest) break;
+total -= mediaBytes.get(oldest) || 0;
+mediaBytes.delete(oldest); mediaTs.delete(oldest);
+removeVal(['kviz', 'media', oldest]);
+}
+}
 function mediaFile(id){ return path.join(MEDIA_DIR, id + '.json'); }
 function persistMedia(id, rec){
   fs.writeFile(mediaFile(id), JSON.stringify(rec), err => { if (err) console.error('media write:', err.message); });
   mediaTs.set(id, Date.now());
-  if (mediaTs.size > 120){
-    let oldest = null, ot = Infinity;
-    for (const [k, t] of mediaTs) if (t < ot && mediaOwner.get(k) !== 'a'){ ot = t; oldest = k; }
-    if (oldest){ mediaTs.delete(oldest); removeVal(['kviz', 'media', oldest]); }
-  }
+  mediaBytes.set(id, String((rec && rec.data) || '').length);
+  trimMediaCache();
 }
 async function loadMedia(id){
   try {
     const rec = JSON.parse(await fs.promises.readFile(mediaFile(id), 'utf8'));
     setVal(['kviz', 'media', id], rec);
     mediaTs.set(id, rec.ts || Date.now());
+    mediaBytes.set(id, String(rec.data || '').length);
+trimMediaCache();
     return rec;
   } catch(e){ return null; }
 }
@@ -1184,7 +1198,7 @@ async function handleOp(conn, m){
     }
     removeVal(parts);
     if (parts[1] === 'media' && parts.length === 3){
-      mediaTs.delete(parts[2]); mediaOwner.delete(parts[2]);
+      mediaTs.delete(parts[2]); mediaBytes.delete(parts[2]); mediaOwner.delete(parts[2]);
       fs.unlink(mediaFile(parts[2]), () => {});
     }
     if (parts[1] === 'bgm') persistBgm();
@@ -1285,7 +1299,19 @@ wss.on('connection', (ws, req) => {
   });
   ws.on('error', () => {});
 });
-
+let lagMark = Date.now(), perfTick = 0;
+setInterval(() => {
+const now = Date.now(), lag = now - lagMark - 1000;
+lagMark = now;
+const m = process.memoryUsage();
+perfTick++;
+if (lag > 400 || m.rss > 350 * 1024 * 1024 || perfTick % 60 === 0){
+fs.appendFile(path.join(DATA_DIR, 'perf.log'),
+new Date().toISOString() + ' lag=' + lag + 'ms rss=' + Math.round(m.rss / 1048576) +
+'MB heap=' + Math.round(m.heapUsed / 1048576) + 'MB rooms=' + rooms.size +
+' ws=' + wss.clients.size + ' media=' + mediaTs.size + '\n', () => {});
+}
+}, 1000);
 /* ---------- Уборка ---------- */
 setInterval(() => {
   const now = Date.now();
@@ -1308,7 +1334,7 @@ setInterval(() => {
     const lim = own === 's' ? month : week;
     const v = getVal(['kviz', 'media', id]);
     if (!v || !v.ts || now - v.ts > lim){
-      mediaOwner.delete(id); mediaTs.delete(id);
+      mediaOwner.delete(id); mediaTs.delete(id); mediaBytes.delete(id);
       removeVal(['kviz', 'media', id]);
       fs.unlink(mediaFile(id), () => {});
     }
